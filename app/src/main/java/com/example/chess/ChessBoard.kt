@@ -818,7 +818,7 @@ class ChessGame(fen: String = START_FEN) {
 
             val tokens = body.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
             val startFen = headers["FEN"] ?: START_FEN
-            val game = ChessGame(startFen)
+            val game = runCatching { ChessGame(startFen) }.getOrNull() ?: return null
             val resultTokens = setOf("1-0", "0-1", "1/2-1/2", "*")
             var parsedResult = headers["Result"] ?: "*"
 

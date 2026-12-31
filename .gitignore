@@ -1,9 +1,15 @@
-node_modules/
+# Android / Gradle build outputs
+.gradle/
 build/
-dist/
-coverage/
-.DS_Store
+app/build/
+.kotlin/
+.build-outputs/
+local.properties
+*.apk
+*.aab
 *.log
+
+# Environment & OS
+.DS_Store
 .env*
 !.env.example
-.playwright-cli/

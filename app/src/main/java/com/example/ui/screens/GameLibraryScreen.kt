@@ -540,7 +540,10 @@ fun GameLibraryScreen(
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             OutlinedTextField(
                                 value = chessComUserInput,
-                                onValueChange = { chessComUserInput = it },
+                                onValueChange = {
+                                    chessComUserInput = it
+                                    if (chessComState.errorEn != null) onClearChessComStatus()
+                                },
                                 label = { Text("Chess.com username") },
                                 placeholder = { Text("e.g. Hikaru, MagnusCarlsen", color = ChessColors.IvoryDim) },
                                 leadingIcon = { Icon(Icons.Filled.PersonSearch, null, tint = ChessColors.ChessGreen) },

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -99,7 +100,7 @@ fun GameAnalysisScreen(
     val positions = remember(game.id, game.pgn) {
         if (parsed == null) listOf(START_FEN)
         else {
-            val g = ChessGame(parsed.startFen)
+            val g = runCatching { ChessGame(parsed.startFen) }.getOrElse { ChessGame(START_FEN) }
             val list = mutableListOf(g.toFen())
             parsed.moves.forEach { m ->
                 g.applyLegalMove(m)
@@ -111,7 +112,7 @@ fun GameAnalysisScreen(
     val sanMoves = parsed?.sanMoves ?: emptyList()
     var plyIndex by remember(game.id) { mutableIntStateOf(0) }
     var flipped by remember { mutableStateOf(false) }
-    var showArrows by remember { mutableStateOf(prefs.showArrows) }
+    var showArrows by remember(prefs.showArrows) { mutableStateOf(prefs.showArrows) }
 
     val safePly = plyIndex.coerceIn(0, positions.lastIndex)
     val currentFen = positions[safePly]
@@ -260,6 +261,7 @@ fun GameAnalysisScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .heightIn(min = 48.dp)
                                 .border(1.dp, ChessColors.Gold.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
                                 .clickable { onExtractPuzzles(game) }
                                 .padding(vertical = 12.dp, horizontal = 8.dp)
@@ -311,11 +313,19 @@ fun GameAnalysisScreen(
                                     )
                                 }
                             }
-                            Text(
-                                tr(language, if (showArrows) "فلش روشن" else "فلش خاموش", if (showArrows) "Arrows On" else "Arrows Off"),
-                                color = ChessColors.ChessGreen, fontSize = 11.sp,
-                                modifier = Modifier.clickable { showArrows = !showArrows }.padding(4.dp)
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showArrows = !showArrows }
+                                    .padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    tr(language, if (showArrows) "فلش روشن" else "فلش خاموش", if (showArrows) "Arrows On" else "Arrows Off"),
+                                    color = ChessColors.ChessGreen, fontSize = 11.sp
+                                )
+                            }
                         }
                         Text(
                             tr(language, analyzedMove.explanationFa, analyzedMove.explanationEn),
@@ -374,7 +384,7 @@ fun GameAnalysisScreen(
                                 val w = s.whiteCounts[cls] ?: 0
                                 val b = s.blackCounts[cls] ?: 0
                                 if (w + b > 0) {
-                                    val meta = CLASSIFICATION_META[cls]!!
+                                    val meta = CLASSIFICATION_META[cls] ?: return@forEach
                                     Surface(color = meta.color.copy(alpha = 0.16f), shape = RoundedCornerShape(6.dp)) {
                                         Text(
                                             "${meta.symbol} ${tr(language, meta.fa, meta.en)}: $w/$b",

@@ -543,7 +543,7 @@ fun OpeningPuzzlesScreen(
                                     fontSize = 13.sp
                                 )
                                 Text(
-                                    if (pct != null) "$pct% (${st!!.cleanSolves}/${st.attempts})"
+                                    if (st != null && pct != null) "$pct% (${st.cleanSolves}/${st.attempts})"
                                     else tr(language, "شروع نشده", "Not started"),
                                     fontFamily = JetBrainsMonoFamily,
                                     fontSize = 11.sp,

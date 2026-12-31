@@ -54,6 +54,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.chess.ChessGame
 import com.example.chess.ChessThemes
+import com.example.chess.START_FEN
 import com.example.chess.computeMaterialDiff
 import com.example.chess.indexOf
 import com.example.chess.indexToSquare
@@ -100,7 +101,7 @@ fun ChessBoardView(
     onMove: (from: String, to: String, promotion: PieceType?) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
-    val game = remember(fen) { ChessGame(fen) }
+    val game = remember(fen) { runCatching { ChessGame(fen) }.getOrElse { ChessGame(START_FEN) } }
     val boardTheme = remember(boardThemeId) { ChessThemes.getBoardTheme(boardThemeId) }
     val pieceSet = remember(pieceSetId) { ChessThemes.getPieceSet(pieceSetId) }
     val kingInCheckSq = remember(fen) {
@@ -111,8 +112,8 @@ fun ChessBoardView(
     var pendingPromotion by remember(fen) { mutableStateOf<Pair<String, String>?>(null) }
 
     val legalTargets = remember(fen, selectedSq) {
-        if (selectedSq == null) emptyMap()
-        else game.legalMovesFrom(selectedSq!!).associateBy { it.toSq }
+        val sel = selectedSq ?: return@remember emptyMap()
+        game.legalMovesFrom(sel).associateBy { it.toSq }
     }
 
     fun handleSquareTap(sq: String) {

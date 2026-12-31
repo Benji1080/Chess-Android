@@ -165,6 +165,8 @@ class ChessEvoRepository(private val dao: ChessEvoDao) {
             put("openings", JSONArray(openings))
             put("progressSnapshots", JSONArray(snaps))
             put("preferences", JSONObject(JsonCodec.prefsToJson(loadPreferences())))
+            dao.getKv(KEY_OPENING_PUZZLES)?.let { put("openingPuzzles", JSONObject(it)) }
+            dao.getKv(KEY_CHECKMATES)?.let { put("checkmatesMastered", it) }
         }.toString(2)
     }
 
@@ -176,34 +178,52 @@ class ChessEvoRepository(private val dao: ChessEvoDao) {
         val attemptsArr = o.optJSONArray("puzzleAttempts") ?: JSONArray()
         val sessionsArr = o.optJSONArray("trainingSessions") ?: JSONArray()
         val openingsArr = o.optJSONArray("openings") ?: JSONArray()
+        val snapsArr = o.optJSONArray("progressSnapshots") ?: JSONArray()
 
         val gEntities = (0 until gamesArr.length()).mapNotNull { i ->
-            val j = gamesArr.getJSONObject(i).toString()
+            val obj = gamesArr.optJSONObject(i) ?: return@mapNotNull null
+            val j = obj.toString()
             runCatching { val g = JsonCodec.jsonToGame(j); GameEntity(g.id, g.createdAt, j) }.getOrNull()
         }
         val pEntities = (0 until puzzlesArr.length()).mapNotNull { i ->
-            val j = puzzlesArr.getJSONObject(i).toString()
+            val obj = puzzlesArr.optJSONObject(i) ?: return@mapNotNull null
+            val j = obj.toString()
             runCatching { val p = JsonCodec.jsonToPuzzle(j); PuzzleEntity(p.id, p.createdAt, j) }.getOrNull()
         }
         val aEntities = (0 until attemptsArr.length()).mapNotNull { i ->
-            val j = attemptsArr.getJSONObject(i).toString()
+            val obj = attemptsArr.optJSONObject(i) ?: return@mapNotNull null
+            val j = obj.toString()
             runCatching { val a = JsonCodec.jsonToAttempt(j); PuzzleAttemptEntity(a.id, a.puzzleId, a.attemptedAt, j) }.getOrNull()
         }
         val sEntities = (0 until sessionsArr.length()).mapNotNull { i ->
-            val j = sessionsArr.getJSONObject(i).toString()
+            val obj = sessionsArr.optJSONObject(i) ?: return@mapNotNull null
+            val j = obj.toString()
             runCatching { val s = JsonCodec.jsonToSession(j); TrainingSessionEntity(s.id, s.date, s.completedAt, j) }.getOrNull()
         }
         val oEntities = (0 until openingsArr.length()).mapNotNull { i ->
-            val j = openingsArr.getJSONObject(i).toString()
+            val obj = openingsArr.optJSONObject(i) ?: return@mapNotNull null
+            val j = obj.toString()
             runCatching { val e = JsonCodec.jsonToOpening(j); OpeningEntity(e.id, e.eco, j) }.getOrNull()
+        }
+        val snapEntities = (0 until snapsArr.length()).mapNotNull { i ->
+            val obj = snapsArr.optJSONObject(i) ?: return@mapNotNull null
+            val j = obj.toString()
+            runCatching { val s = JsonCodec.jsonToSnapshot(j); ProgressSnapshotEntity(s.id, s.date, j) }.getOrNull()
         }
         if (gEntities.isNotEmpty()) dao.upsertGames(gEntities)
         if (pEntities.isNotEmpty()) dao.upsertPuzzles(pEntities)
         aEntities.forEach { dao.upsertAttempt(it) }
         sEntities.forEach { dao.upsertSession(it) }
         if (oEntities.isNotEmpty()) dao.upsertOpenings(oEntities)
+        snapEntities.forEach { dao.upsertSnapshot(it) }
         o.optJSONObject("preferences")?.let { p ->
             savePreferences(JsonCodec.jsonToPrefs(p.toString()))
+        }
+        o.optJSONObject("openingPuzzles")?.let { op ->
+            dao.putKv(KvEntity(KEY_OPENING_PUZZLES, op.toString()))
+        }
+        if (o.has("checkmatesMastered")) {
+            dao.putKv(KvEntity(KEY_CHECKMATES, o.optString("checkmatesMastered", "")))
         }
         return Triple(gEntities.size, pEntities.size, sEntities.size)
     }

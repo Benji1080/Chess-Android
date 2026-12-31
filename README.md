@@ -19,9 +19,11 @@ Native **Android (Kotlin + Jetpack Compose + Material 3)** rewrite of **Chess Ev
 ## Architecture Notes
 - **Persistence**: On-device **Room** SQLite database (`chess_evolution_ai.db`) with `org.json` serialization.
 - **Engine Substitution**: The original web app bundled **Stockfish 19 WASM**, which cannot run directly on the Android JVM without native C++ NDK compilation. It has been replaced with a pure-Kotlin offline `LocalChessEngine` (alpha-beta, quiescence search, tapered piece-square tables, MVV-LVA, MultiPV) so all analysis and sparring remain 100% offline and zero-cost.
-- **External Imports**: Remote Chess.com / Lichess fetches are omitted in favor of local multi-game PGN paste import.
+- **Chess.com Import & PGN**: Search and import recent standard games directly by Chess.com username via the public `api.chess.com/pub` API (no API key required) or paste multi-game PGNs locally.
 
-## Build
+## Build & Download APK
+- **GitHub Releases**: Every push to `main`/`master` or `v*` tag triggers `.github/workflows/android-release.yml`, which builds and attaches `ChessEvolutionAI-android.apk` to the latest GitHub Release for direct download on Android 8.0+ (API 26+).
+- **Local Build**:
 ```bash
-./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
 ```

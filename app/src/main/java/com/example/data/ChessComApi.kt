@@ -140,7 +140,7 @@ object ChessComApi {
                 val collected = mutableListOf<StoredGame>()
                 val seenUrls = mutableSetOf<String>()
                 var monthsScanned = 0
-                val maxMonths = 4
+                val maxMonths = 6
 
                 for (i in archivesArr.length() - 1 downTo 0) {
                     if (collected.size >= safeLimit || monthsScanned >= maxMonths) break

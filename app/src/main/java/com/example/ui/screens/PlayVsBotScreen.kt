@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -71,6 +72,7 @@ import com.example.ui.i18n.tr
 import com.example.ui.theme.ChessColors
 import com.example.ui.theme.JetBrainsMonoFamily
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,6 +101,7 @@ fun PlayVsBotScreen(
     var lastTo by remember { mutableStateOf<String?>(null) }
     var sanHistory by remember { mutableStateOf<List<String>>(emptyList()) }
     var botThinking by remember { mutableStateOf(false) }
+    var botJob by remember { mutableStateOf<Job?>(null) }
     var gameResult by remember { mutableStateOf<String?>(null) }
     var resultReason by remember { mutableStateOf("") }
     var savedGame by remember { mutableStateOf<StoredGame?>(null) }
@@ -110,21 +113,32 @@ fun PlayVsBotScreen(
 
     fun finishGame(result: String, reason: String) {
         if (gameResult != null) return
+        botJob?.cancel()
+        botJob = null
+        botThinking = false
         gameResult = result
         resultReason = reason
-        val stored = SparringAndClock.buildSparringStoredGame(game, playerColor, prefs.playerName, prefs.playerElo, tier, result)
-        savedGame = stored
-        onSaveGame(stored)
+        if (game.getSanHistory().isNotEmpty()) {
+            val stored = SparringAndClock.buildSparringStoredGame(game, playerColor, prefs.playerName, prefs.playerElo, tier, result)
+            savedGame = stored
+            onSaveGame(stored)
+        }
     }
 
     fun triggerBotTurn() {
         if (gameResult != null || game.isGameOver() || game.turn == playerColor) return
+        botJob?.cancel()
+        val activeGameRef = game
         botThinking = true
-        scope.launch {
-            val currentFen = game.toFen()
+        botJob = scope.launch {
+            val currentFen = activeGameRef.toFen()
             delay(220)
             val res = withContext(Dispatchers.Default) {
                 LocalChessEngine.analyzePosition(currentFen, tier.depth, tier.multiPv, tier.timeoutMs)
+            }
+            if (game !== activeGameRef || gameResult != null || activeGameRef.turn == playerColor) {
+                botThinking = false
+                return@launch
             }
             val uci = SparringAndClock.chooseBotMove(currentFen, res.lines, res.bestMoveUci, tier)
             if (uci != null && gameResult == null && game.turn != playerColor) {
@@ -152,6 +166,8 @@ fun PlayVsBotScreen(
     }
 
     fun startNewGame() {
+        botJob?.cancel()
+        botJob = null
         val resolved = when (colorChoice) {
             "b" -> PieceColor.BLACK
             "random" -> if (Random.nextBoolean()) PieceColor.WHITE else PieceColor.BLACK
@@ -255,7 +271,8 @@ fun PlayVsBotScreen(
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = ChessColors.ChessGreen,
                                         selectedLabelColor = ChessColors.ChessGreenInk
-                                    )
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 )
                             }
                         }
@@ -269,7 +286,8 @@ fun PlayVsBotScreen(
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = ChessColors.ChessGreen,
                                         selectedLabelColor = ChessColors.ChessGreenInk
-                                    )
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 )
                             }
                         }
@@ -380,7 +398,12 @@ fun PlayVsBotScreen(
                 ) {
                     Icon(Icons.Filled.Flag, tr(language, "تسلیم", "Resign"), tint = ChessColors.Danger)
                 }
-                IconButton(onClick = { playing = false }) {
+                IconButton(onClick = {
+                    botJob?.cancel()
+                    botJob = null
+                    botThinking = false
+                    playing = false
+                }) {
                     Icon(Icons.Filled.Refresh, tr(language, "بازی جدید", "New Game"), tint = ChessColors.ChessGreen)
                 }
             }
@@ -402,12 +425,25 @@ fun PlayVsBotScreen(
                                 leading = { Icon(Icons.Filled.Science, null, tint = ChessColors.ChessGreenInk, modifier = Modifier.size(18.dp)) }
                             )
                         }
-                        Text(
-                            tr(language, "تنظیم بازی جدید", "Play Again"),
-                            color = ChessColors.ChessGreen,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clickable { playing = false }.padding(8.dp)
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    botJob?.cancel()
+                                    botJob = null
+                                    botThinking = false
+                                    playing = false
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            Text(
+                                tr(language, "تنظیم بازی جدید", "Play Again"),
+                                color = ChessColors.ChessGreen,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }
