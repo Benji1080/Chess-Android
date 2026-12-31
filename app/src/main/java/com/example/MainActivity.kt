@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -83,6 +84,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.ChessComApi
 import com.example.model.Language
 import com.example.model.NavRoute
 import com.example.ui.components.routeIcon
@@ -137,6 +139,8 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
     val masteredCheckmates by vm.masteredCheckmates.collectAsState()
     val analysisProgress by vm.analysisProgress.collectAsState()
     val toastMessage by vm.toastMessage.collectAsState()
+    val chessComState by vm.chessComState.collectAsState()
+    val pendingChessComQuery by vm.pendingChessComQuery.collectAsState()
 
     val lang = prefs.language
     val layoutDir = if (lang == Language.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -469,6 +473,13 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
                                             NavRoute.LIBRARY -> GameLibraryScreen(
                                                 language = lang,
                                                 games = games,
+                                                chessComState = chessComState,
+                                                pendingChessComQuery = pendingChessComQuery,
+                                                onConsumePendingQuery = { vm.consumePendingChessComQuery() },
+                                                onFetchChessCom = { user, limit, done ->
+                                                    vm.fetchChessComGames(user, limit, done)
+                                                },
+                                                onClearChessComStatus = { vm.clearChessComStatus() },
                                                 onOpenGame = { vm.openGameForAnalysis(it) },
                                                 onDeleteGame = { vm.deleteGame(it) },
                                                 onImportPgn = { raw -> vm.importPgns(raw) },
@@ -569,10 +580,42 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
                             OutlinedTextField(
                                 value = query,
                                 onValueChange = { query = it },
-                                placeholder = { Text(tr(lang, "جستجوی بخش...", "Search screens...")) },
+                                placeholder = {
+                                    Text(tr(lang, "جستجوی بخش یا یوزر Chess.com...", "Search screens or Chess.com user..."))
+                                },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                            val looksLikeUser = ChessComApi.isLikelyUsername(query)
+                            if (looksLikeUser) {
+                                val normalized = ChessComApi.normalizeUsername(query)
+                                Surface(
+                                    color = ChessColors.ChessGreen.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(1.dp, ChessColors.ChessGreen.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            showSearchDialog = false
+                                            vm.requestChessComSearch(normalized)
+                                        }
+                                        .testTag("quick_search_chesscom_btn")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
+                                    ) {
+                                        Icon(Icons.Filled.PersonSearch, null, tint = ChessColors.ChessGreen, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            tr(lang, "جستجو و دریافت «$normalized» از Chess.com", "Search Chess.com user '$normalized'"),
+                                            color = ChessColors.ChessGreen,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp
+                                        )
+                                    }
+                                }
+                            }
                             LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
                                 items(hits, key = { it.route.route }) { item ->
                                     Row(

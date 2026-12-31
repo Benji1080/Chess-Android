@@ -7,6 +7,9 @@ import androidx.room.Room
 import com.example.audio.ChessSoundPlayer
 import com.example.chess.createStoredGameFromPgn
 import com.example.chess.todayIsoDate
+import com.example.data.ChessComApi
+import com.example.data.ChessComError
+import com.example.data.ChessComProfile
 import com.example.data.ChessEvoDatabase
 import com.example.data.ChessEvoRepository
 import com.example.engine.EvolutionPuzzleEngine
@@ -45,6 +48,16 @@ data class AnalysisProgressState(
     val latestMove: AnalyzedMove? = null
 )
 
+data class ChessComSearchState(
+    val loading: Boolean = false,
+    val query: String = "",
+    val profile: ChessComProfile? = null,
+    val importedCount: Int = 0,
+    val skippedCount: Int = 0,
+    val errorFa: String? = null,
+    val errorEn: String? = null
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val db = Room.databaseBuilder(
         application,
@@ -79,7 +92,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+    private val _chessComState = MutableStateFlow(ChessComSearchState())
+    val chessComState: StateFlow<ChessComSearchState> = _chessComState.asStateFlow()
+
+    private val _pendingChessComQuery = MutableStateFlow<String?>(null)
+    val pendingChessComQuery: StateFlow<String?> = _pendingChessComQuery.asStateFlow()
+
     private var analysisJob: Job? = null
+    private var chessComJob: Job? = null
 
     val games: StateFlow<List<StoredGame>> = repository.gamesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -191,6 +211,66 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         return parsed.size
     }
+
+    fun requestChessComSearch(rawUsername: String) {
+        val clean = ChessComApi.normalizeUsername(rawUsername)
+        if (clean.isEmpty()) return
+        _pendingChessComQuery.value = clean
+        navigate(NavRoute.LIBRARY)
+    }
+
+    fun consumePendingChessComQuery(): String? {
+        val q = _pendingChessComQuery.value
+        _pendingChessComQuery.value = null
+        return q
+    }
+
+    fun clearChessComStatus() {
+        _chessComState.value = ChessComSearchState()
+    }
+
+    fun fetchChessComGames(rawUsername: String, limit: Int = 20, onDone: ((ChessComSearchState) -> Unit)? = null) {
+        val clean = ChessComApi.normalizeUsername(rawUsername)
+        chessComJob?.cancel()
+        _chessComState.value = ChessComSearchState(loading = true, query = clean)
+        chessComJob = viewModelScope.launch {
+            val result = ChessComApi.fetchRecentGames(clean, limit = limit)
+            result.onSuccess { fetched ->
+                val existingKeys = games.value.map { gameDedupKey(it) }.toSet()
+                val uniqueNew = fetched.games.filter { gameDedupKey(it) !in existingKeys }
+                val skipped = fetched.games.size - uniqueNew.size
+                if (uniqueNew.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        repository.saveGames(uniqueNew)
+                        _activeGameId.value = uniqueNew.first().id
+                        repository.syncTodaySnapshot(_prefs.value.playerElo)
+                    }
+                }
+                val doneState = ChessComSearchState(
+                    loading = false,
+                    query = fetched.profile.username,
+                    profile = fetched.profile,
+                    importedCount = uniqueNew.size,
+                    skippedCount = skipped
+                )
+                _chessComState.value = doneState
+                onDone?.invoke(doneState)
+            }.onFailure { err ->
+                val ce = err as? ChessComError
+                val doneState = ChessComSearchState(
+                    loading = false,
+                    query = clean,
+                    errorFa = ce?.messageFa ?: "خطا در ارتباط با Chess.com.",
+                    errorEn = ce?.messageEn ?: (err.localizedMessage ?: "Failed to fetch from Chess.com.")
+                )
+                _chessComState.value = doneState
+                onDone?.invoke(doneState)
+            }
+        }
+    }
+
+    private fun gameDedupKey(g: StoredGame): String =
+        "${g.white.lowercase()}|${g.black.lowercase()}|${g.date}|${g.plyCount}|${g.result}"
 
     fun deleteGame(id: String) {
         viewModelScope.launch(Dispatchers.IO) {
