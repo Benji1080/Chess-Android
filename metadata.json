@@ -1,0 +1,6 @@
+{
+  "name": "Chess Evolution AI",
+  "description": "Local-first native Android chess trainer and game analyzer with offline engine, spaced-repetition puzzles, opening repertoire, endgame academy, and bilingual FA/EN UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
