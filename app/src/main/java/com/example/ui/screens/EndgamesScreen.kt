@@ -164,9 +164,8 @@ private fun EndgameLessonsTab(language: Language, prefs: UserPreferences) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.School, null, tint = ChessColors.Gold, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -199,7 +198,13 @@ private fun EndgameLessonsTab(language: Language, prefs: UserPreferences) {
                     boardFen = applied.fenAfter
                     lastFrom = from
                     lastTo = to
-                    ChessSoundPlayer.playMove(context, applied.move.captured != null, g.inCheck(g.turn))
+                    ChessSoundPlayer.playMove(
+                        context,
+                        isCapture = applied.move.captured != null,
+                        isCheck = g.inCheck(g.turn),
+                        isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                        isPromotion = applied.move.promotion != null
+                    )
                 }
             )
         }
@@ -210,10 +215,9 @@ private fun EndgameLessonsTab(language: Language, prefs: UserPreferences) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -348,9 +352,8 @@ private fun CheckmateTrainerTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(12.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(tr(language, stage.goalFa, stage.goalEn), color = ChessColors.Ivory, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     Text(tr(language, stage.tipFa, stage.tipEn), style = MaterialTheme.typography.bodySmall)
                 }
@@ -379,10 +382,17 @@ private fun CheckmateTrainerTab(
                     lastFrom = from
                     lastTo = to
                     hint = null
-                    ChessSoundPlayer.playMove(context, applied.move.captured != null, g.inCheck(g.turn))
+                    ChessSoundPlayer.playMove(
+                        context,
+                        isCapture = applied.move.captured != null,
+                        isCheck = g.inCheck(g.turn),
+                        isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                        isPromotion = applied.move.promotion != null
+                    )
                     when {
                         g.isCheckmate() -> {
                             status = "mate"
+                            ChessSoundPlayer.playSuccess(context)
                             onMarkMastered(stage.id)
                         }
                         g.isDraw() -> status = "draw"
@@ -419,13 +429,13 @@ private fun CheckmateTrainerTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Gold.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(12.dp)
                 ) {
                     Text(
                         "${h.san} — ${tr(language, h.reasonFa, h.reasonEn)}",
                         color = ChessColors.Gold,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }
@@ -441,14 +451,14 @@ private fun CheckmateTrainerTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(12.dp)
                 ) {
                     Text(
                         if (isMate) tr(language, "کیش و مات! این مرحله با موفقیت تکمیل شد.", "Checkmate! Stage mastered.")
                         else tr(language, "بازی مساوی/پات شد. دوباره تلاش کنید.", "Draw / Stalemate. Try again."),
                         color = accent,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
             }

@@ -97,9 +97,8 @@ fun DailyTrainingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.LineStrong, RoundedCornerShape(14.dp))
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -170,9 +169,8 @@ fun DailyTrainingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Gold.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                        .padding(14.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.AutoAwesome, null, tint = ChessColors.Gold, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(10.dp))
                         Column {
@@ -206,9 +204,8 @@ fun DailyTrainingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -293,9 +290,8 @@ fun DailyTrainingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(
                         tr(language, "جلسات ثبت‌شده امروز", "Today's Logged Sessions"),
                         style = MaterialTheme.typography.titleMedium

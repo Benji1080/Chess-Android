@@ -136,14 +136,14 @@ class ChessEvoRepository(private val dao: ChessEvoDao) {
         val games = dao.getGames().mapNotNull { runCatching { JsonCodec.jsonToGame(it.json) }.getOrNull() }
         val attempts = dao.getAttempts().mapNotNull { runCatching { JsonCodec.jsonToAttempt(it.json) }.getOrNull() }
         val sessions = dao.getSessions().mapNotNull { runCatching { JsonCodec.jsonToSession(it.json) }.getOrNull() }
-        val analyzed = games.filter { it.summary != null }
-        val avgAcc = if (analyzed.isNotEmpty()) {
-            analyzed.sumOf { (it.summary!!.whiteAccuracy + it.summary!!.blackAccuracy) / 2.0 } / analyzed.size
+        val summaries = games.mapNotNull { it.summary }
+        val avgAcc = if (summaries.isNotEmpty()) {
+            summaries.sumOf { (it.whiteAccuracy + it.blackAccuracy) / 2.0 } / summaries.size
         } else null
         val correct = attempts.count { it.correct }
         val pAcc = if (attempts.isNotEmpty()) ((correct.toDouble() / attempts.size) * 100).toInt() else 0
         val todayMin = sessions.filter { it.date == date }.sumOf { it.minutes }
-        val snap = ProgressSnapshot("snap_$date", date, analyzed.size, correct, pAcc, avgAcc, elo, todayMin)
+        val snap = ProgressSnapshot("snap_$date", date, summaries.size, correct, pAcc, avgAcc, elo, todayMin)
         dao.upsertSnapshot(ProgressSnapshotEntity(snap.id, snap.date, JsonCodec.snapshotToJson(snap)))
     }
 

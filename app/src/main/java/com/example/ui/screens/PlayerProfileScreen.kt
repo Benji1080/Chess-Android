@@ -72,9 +72,8 @@ fun PlayerProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                    .padding(16.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
                         if (isCalibrated) Icons.Filled.Verified else Icons.Filled.Info,
                         contentDescription = null,
@@ -121,9 +120,8 @@ fun PlayerProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

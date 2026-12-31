@@ -90,6 +90,7 @@ object JsonCodec {
                 put("requestedDepth", s.requestedDepth)
                 put("avgAchievedDepth", s.avgAchievedDepth)
                 put("accuracyModel", s.accuracyModel)
+                put("engineName", s.engineName)
                 put("completedAt", s.completedAt)
             })
         }
@@ -141,6 +142,7 @@ object JsonCodec {
                 requestedDepth = s.optInt("requestedDepth", 2),
                 avgAchievedDepth = s.optDouble("avgAchievedDepth", 2.0),
                 accuracyModel = s.optString("accuracyModel", "sigmoid-cp"),
+                engineName = s.optString("engineName", "Local Engine"),
                 completedAt = s.optLong("completedAt", 0L)
             )
         }
@@ -317,6 +319,7 @@ object JsonCodec {
         put("soundCheckEnabled", p.soundCheckEnabled)
         put("hapticsEnabled", p.hapticsEnabled)
         put("showArrows", p.showArrows)
+        put("engineMode", p.engineMode)
         put("updatedAt", p.updatedAt)
     }.toString()
 
@@ -324,7 +327,7 @@ object JsonCodec {
         val o = JSONObject(raw)
         return UserPreferences(
             language = if (o.optString("language") == "en") Language.EN else Language.FA,
-            defaultDepth = o.optInt("defaultDepth", 3).coerceIn(1, 4),
+            defaultDepth = o.optInt("defaultDepth", 3).coerceIn(1, 16),
             multiPv = o.optInt("multiPv", 2).coerceIn(1, 3),
             animationSpeed = AnimationSpeed.fromCode(o.optString("animationSpeed")),
             dailyTargetMinutes = o.optInt("dailyTargetMinutes", 180).coerceIn(30, 480),
@@ -340,6 +343,7 @@ object JsonCodec {
             soundCheckEnabled = o.optBoolean("soundCheckEnabled", true),
             hapticsEnabled = o.optBoolean("hapticsEnabled", true),
             showArrows = o.optBoolean("showArrows", true),
+            engineMode = o.optString("engineMode", "auto"),
             updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
         )
     }

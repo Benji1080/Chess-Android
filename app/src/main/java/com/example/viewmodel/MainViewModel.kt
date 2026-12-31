@@ -13,6 +13,11 @@ import com.example.data.ChessComProfile
 import com.example.data.ChessEvoDatabase
 import com.example.data.ChessEvoRepository
 import com.example.engine.EvolutionPuzzleEngine
+import com.example.engine.LocalChessEngine
+import com.example.engine.StockfishDownloadState
+import com.example.engine.StockfishManager
+import com.example.engine.StockfishVariant
+import com.example.engine.StockfishWebViewEngine
 import com.example.engine.analyzeStoredGame
 import com.example.learning.OpeningPuzzleProgress
 import com.example.learning.OpeningPuzzlesData
@@ -45,6 +50,7 @@ data class AnalysisProgressState(
     val gameId: String? = null,
     val done: Int = 0,
     val total: Int = 0,
+    val engineName: String = "",
     val latestMove: AnalyzedMove? = null
 )
 
@@ -123,7 +129,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .combine(_ready) { list, _ -> list.count { SpacedRepetition.isPuzzleDue(it) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
+    val stockfishState: StateFlow<StockfishDownloadState> = StockfishManager.state
+
     init {
+        StockfishManager.refreshInstalled(application)
         viewModelScope.launch(Dispatchers.IO) {
             repository.ensureSeeded()
             val loadedPrefs = repository.loadPreferences()
@@ -280,14 +289,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadStockfish(variant: StockfishVariant) {
+        viewModelScope.launch {
+            val res = StockfishManager.downloadVariant(getApplication(), variant)
+            res.onSuccess {
+                updatePreferences { it.copy(engineMode = variant.id) }
+            }
+        }
+    }
+
+    fun cancelStockfishDownload() {
+        StockfishManager.requestCancel()
+    }
+
+    fun deleteStockfish(variant: StockfishVariant) {
+        StockfishWebViewEngine.shutdown()
+        StockfishManager.deleteVariant(getApplication(), variant)
+        if (_prefs.value.engineMode == variant.id) {
+            updatePreferences { it.copy(engineMode = "auto") }
+        }
+    }
+
     fun runFullAnalysis(game: StoredGame, depth: Int = _prefs.value.defaultDepth) {
         analysisJob?.cancel()
+        val appCtx = getApplication<Application>()
+        val sfVariant = StockfishManager.resolveActiveVariant(appCtx, _prefs.value.engineMode)
+        val effectiveEngineName = sfVariant?.displayName ?: "Local Kotlin Engine"
+        val effectiveDepth = if (sfVariant != null) depth.coerceIn(6, 16) else depth.coerceIn(1, 5)
         analysisJob = viewModelScope.launch {
-            _analysisProgress.value = AnalysisProgressState(running = true, gameId = game.id, done = 0, total = game.plyCount)
+            _analysisProgress.value = AnalysisProgressState(
+                running = true,
+                gameId = game.id,
+                done = 0,
+                total = game.plyCount,
+                engineName = effectiveEngineName
+            )
             try {
                 val analyzed = withContext(Dispatchers.Default) {
-                    analyzeStoredGame(game, depth = depth.coerceIn(1, 3)) { done, total, latest ->
-                        _analysisProgress.value = AnalysisProgressState(true, game.id, done, total, latest)
+                    analyzeStoredGame(
+                        game = game,
+                        depth = effectiveDepth,
+                        engineName = effectiveEngineName,
+                        analyzer = { fen, d, mpv, t ->
+                            if (sfVariant != null) {
+                                StockfishWebViewEngine.analyzePosition(appCtx, sfVariant, fen, d, mpv, t)
+                                    ?: LocalChessEngine.analyzePosition(fen, d.coerceIn(1, 4), mpv, 2200L)
+                            } else {
+                                LocalChessEngine.analyzePosition(fen, d, mpv, t)
+                            }
+                        }
+                    ) { done, total, latest ->
+                        _analysisProgress.value = AnalysisProgressState(true, game.id, done, total, effectiveEngineName, latest)
                     }
                 }
                 withContext(Dispatchers.IO) {

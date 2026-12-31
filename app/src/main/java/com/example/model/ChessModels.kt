@@ -184,6 +184,7 @@ data class GameSummaryStats(
     val requestedDepth: Int,
     val avgAchievedDepth: Double,
     val accuracyModel: String = "sigmoid-cp",
+    val engineName: String = "Local Engine",
     val completedAt: Long = System.currentTimeMillis()
 )
 
@@ -349,5 +350,6 @@ data class UserPreferences(
     val soundCheckEnabled: Boolean = true,
     val hapticsEnabled: Boolean = true,
     val showArrows: Boolean = true,
+    val engineMode: String = "auto", // auto | stockfish_full | stockfish_lite | local
     val updatedAt: Long = System.currentTimeMillis()
 )

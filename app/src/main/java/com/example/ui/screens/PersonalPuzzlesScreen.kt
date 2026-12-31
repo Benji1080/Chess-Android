@@ -237,9 +237,8 @@ fun PersonalPuzzlesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Hairline, RoundedCornerShape(14.dp))
-                        .padding(24.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Filled.CheckCircle, null, tint = ChessColors.ChessGreen, modifier = Modifier.size(40.dp))
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -279,9 +278,8 @@ fun PersonalPuzzlesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
                 ) {
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -365,13 +363,20 @@ fun PersonalPuzzlesScreen(
                         if (isCorrect) {
                             boardFen = applied.fenAfter
                             attemptState = PuzzleAttemptState.CORRECT
-                            ChessSoundPlayer.playMove(context, applied.move.captured != null, g.inCheck(g.turn))
+                            ChessSoundPlayer.playMove(
+                                context,
+                                isCapture = applied.move.captured != null,
+                                isCheck = g.inCheck(g.turn),
+                                isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                                isPromotion = applied.move.promotion != null
+                            )
+                            ChessSoundPlayer.playSuccess(context)
                             onRecordAttempt(activePuzzle, true, elapsed, usedHint, uci)
                         } else {
                             wrongCount += 1
                             boardFen = applied.fenAfter
                             attemptState = PuzzleAttemptState.WRONG
-                            ChessSoundPlayer.playMove(context, false, false)
+                            ChessSoundPlayer.playWrong(context)
                             if (wrongCount == 1) {
                                 onRecordAttempt(activePuzzle, false, elapsed, usedHint, uci)
                             }
@@ -406,9 +411,8 @@ fun PersonalPuzzlesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, fg.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(12.dp)
                     ) {
-                        Column {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                             Text(title, color = fg, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                             if (attemptState == PuzzleAttemptState.CORRECT || attemptState == PuzzleAttemptState.REVEALED) {
                                 Spacer(Modifier.height(6.dp))

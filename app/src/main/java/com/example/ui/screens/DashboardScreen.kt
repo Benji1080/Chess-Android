@@ -252,12 +252,11 @@ fun DashboardScreen(
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
                     .clickable { onNavigate(NavRoute.PROGRESS) }
-                    .padding(14.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().padding(14.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Box(
@@ -329,9 +328,8 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -424,9 +422,8 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,

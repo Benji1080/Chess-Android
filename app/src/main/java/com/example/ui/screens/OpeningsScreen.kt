@@ -21,9 +21,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FirstPage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -42,13 +45,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.ChessSoundPlayer
 import com.example.chess.ChessGame
+import com.example.chess.START_FEN
 import com.example.chess.identifyOpening
 import com.example.model.Language
 import com.example.model.OpeningEntry
@@ -71,6 +78,7 @@ fun OpeningsScreen(
     onSaveOpening: (OpeningEntry) -> Unit,
     onDeleteOpening: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var filter by remember { mutableStateOf(RepFilter.ALL) }
     var expandedId by remember { mutableStateOf<String?>(openings.firstOrNull()?.id) }
     var showAddDialog by remember { mutableStateOf(false) }
@@ -211,14 +219,75 @@ fun OpeningsScreen(
                             modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val parsedOp = remember(op.id, op.pgn) { ChessGame.parsePgn(op.pgn) }
+                            val opPositions = remember(op.id, op.pgn) {
+                                if (parsedOp == null) listOf(op.fen)
+                                else {
+                                    val g = runCatching { ChessGame(parsedOp.startFen) }.getOrElse { ChessGame(START_FEN) }
+                                    val list = mutableListOf(g.toFen())
+                                    parsedOp.moves.forEach { m -> g.applyLegalMove(m); list.add(g.toFen()) }
+                                    list
+                                }
+                            }
+                            var opPly by remember(op.id) { mutableIntStateOf(opPositions.lastIndex) }
+                            val safeOpPly = opPly.coerceIn(0, opPositions.lastIndex)
+                            val opLastMove = if (safeOpPly > 0) parsedOp?.moves?.getOrNull(safeOpPly - 1) else null
+
                             ChessBoardView(
-                                fen = op.fen,
+                                fen = opPositions[safeOpPly],
                                 flipped = op.color == PieceColor.BLACK,
                                 interactive = false,
                                 boardThemeId = prefs.boardTheme,
                                 pieceSetId = prefs.pieceSet,
-                                showCoordinates = prefs.boardCoordinates
+                                showCoordinates = prefs.boardCoordinates,
+                                lastMoveFrom = opLastMove?.fromSq,
+                                lastMoveTo = opLastMove?.toSq
                             )
+                            if (opPositions.size > 1) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.Center,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        IconButton(onClick = { opPly = 0 }) {
+                                            Icon(Icons.Filled.FirstPage, "Start", tint = ChessColors.Ivory)
+                                        }
+                                        IconButton(onClick = {
+                                            val next = (safeOpPly - 1).coerceAtLeast(0)
+                                            opPly = next
+                                            if (next > 0) {
+                                                val mv = parsedOp?.moves?.getOrNull(next - 1)
+                                                val san = parsedOp?.sanMoves?.getOrNull(next - 1) ?: ""
+                                                if (mv != null) {
+                                                    ChessSoundPlayer.playMove(context, mv.captured != null, san.contains("+") || san.contains("#"), mv.isCastleKingSide || mv.isCastleQueenSide, mv.promotion != null)
+                                                }
+                                            }
+                                        }) {
+                                            Icon(Icons.Filled.ChevronLeft, "Previous", tint = ChessColors.Ivory)
+                                        }
+                                        Text(
+                                            "$safeOpPly / ${opPositions.lastIndex}",
+                                            fontFamily = JetBrainsMonoFamily,
+                                            fontSize = 12.sp,
+                                            color = ChessColors.IvoryMuted
+                                        )
+                                        IconButton(onClick = {
+                                            val next = (safeOpPly + 1).coerceAtMost(opPositions.lastIndex)
+                                            if (next != safeOpPly) {
+                                                opPly = next
+                                                val mv = parsedOp?.moves?.getOrNull(next - 1)
+                                                val san = parsedOp?.sanMoves?.getOrNull(next - 1) ?: ""
+                                                if (mv != null) {
+                                                    ChessSoundPlayer.playMove(context, mv.captured != null, san.contains("+") || san.contains("#"), mv.isCastleKingSide || mv.isCastleQueenSide, mv.promotion != null)
+                                                }
+                                            }
+                                        }) {
+                                            Icon(Icons.Filled.ChevronRight, "Next", tint = ChessColors.Ivory)
+                                        }
+                                    }
+                                }
+                            }
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Text(
                                     op.pgn,

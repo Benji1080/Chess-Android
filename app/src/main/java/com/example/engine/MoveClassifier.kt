@@ -4,6 +4,7 @@ import com.example.chess.ChessGame
 import com.example.chess.isBookMove
 import com.example.chess.materialForSide
 import com.example.chess.squareToIndex
+import com.example.model.AnalysisResult
 import com.example.model.AnalyzedMove
 import com.example.model.EngineScore
 import com.example.model.GameSummaryStats
@@ -72,13 +73,16 @@ private fun isMoveSacrifice(fenBefore: String, fenAfter: String, color: PieceCol
         val opp = color.opposite()
         val oppBefore = materialForSide(fenBefore, opp)
         val oppAfter = materialForSide(fenAfter, opp)
+        // Direct material offer
         if (after < before && oppBefore - oppAfter <= before - after) return true
+        // Piece placed onto an attacked square where it can be captured profitably
+        if (playedUci.length < 4) return false
         val chessAfter = ChessGame(fenAfter)
         val toIdx = squareToIndex(playedUci.substring(2, 4))
         val movedPiece = chessAfter.pieceAt(toIdx) ?: return false
         if (movedPiece.type == PieceType.PAWN || movedPiece.type == PieceType.KING) return false
         val oppCaptured = oppBefore - oppAfter
-        chessAfter.isAttacked(toIdx, opp) && oppCaptured < movedPiece.type.value - 1
+        chessAfter.isAttacked(toIdx, opp) && oppCaptured <= movedPiece.type.value - 1
     } catch (_: Exception) {
         false
     }
@@ -104,6 +108,7 @@ fun classifyMove(
     evalBefore: EngineScore,
     evalAfter: EngineScore,
     bestMoveUci: String?,
+    bestMoveSan: String?,
     secondBestScore: EngineScore?,
     isBook: Boolean
 ): ClassifyOutput {
@@ -112,26 +117,30 @@ fun classifyMove(
     val loss = max(0.0, beforeExp - afterExp)
     val cpLoss = computeCentipawnLoss(evalBefore, evalAfter, color)
     val isEngineBest = bestMoveUci != null && playedUci == bestMoveUci
+    val alt = bestMoveSan?.takeIf { it != playedSan }
+    val evalAfterLabel = formatEvalLabel(evalAfter)
+    val evalBeforeLabel = formatEvalLabel(evalBefore)
 
     val hadForcedMate = evalBefore.mate != null &&
         ((color == PieceColor.WHITE && evalBefore.mate > 0) || (color == PieceColor.BLACK && evalBefore.mate < 0))
     val keptForcedMate = evalAfter.mate != null &&
         ((color == PieceColor.WHITE && evalAfter.mate > 0) || (color == PieceColor.BLACK && evalAfter.mate < 0))
 
-    if (isBook && loss < 0.04) {
+    if (isBook && loss < 0.045) {
         return ClassifyOutput(
             MoveClassification.BOOK, beforeExp, afterExp, loss, cpLoss, false,
-            "$playedSan follows established opening theory.",
-            "حرکت $playedSan مطابق تئوری معتبر گشایش است."
+            "$playedSan follows established opening theory ($evalAfterLabel).",
+            "حرکت $playedSan مطابق تئوری معتبر گشایش است (ارزیابی: $evalAfterLabel)."
         )
     }
 
-    val onlyGoodMove = if (isEngineBest && secondBestScore != null) {
-        expectedScoreForMover(evalBefore, color) - expectedScoreForMover(secondBestScore, color) >= 0.14
-    } else false
+    val secondGap = if (secondBestScore != null) {
+        expectedScoreForMover(evalBefore, color) - expectedScoreForMover(secondBestScore, color)
+    } else 0.0
+    val onlyGoodMove = (isEngineBest || loss <= 0.015) && secondGap >= 0.11
 
-    val sacrifice = isEngineBest && isMoveSacrifice(fenBefore, fenAfter, color, playedUci)
-    val evalAfterRank = scoreToMoverCp(evalAfter, color)
+    val sacrifice = isMoveSacrifice(fenBefore, fenAfter, color, playedUci)
+    val evalAfterMoverCp = scoreToMoverCp(evalAfter, color)
 
     val cls: MoveClassification
     var critical = false
@@ -139,55 +148,61 @@ fun classifyMove(
     val fa: String
 
     when {
-        sacrifice && isEngineBest && evalAfterRank >= -50 && beforeExp < 0.94 && (onlyGoodMove || evalAfterRank >= 150) -> {
+        sacrifice && (isEngineBest || loss <= 0.025) && evalAfterMoverCp >= -60 && beforeExp < 0.96 -> {
             cls = MoveClassification.BRILLIANT; critical = true
-            en = "A tactical sacrifice ($playedSan) that leaves material hanging while preserving or winning the position."
-            fa = "قربانی تاکتیکی درخشان ($playedSan) که برتری یا نجات پوزیسیون را حفظ می‌کند."
+            en = "Brilliant sacrifice! $playedSan puts material on the line while keeping or seizing the advantage ($evalBeforeLabel → $evalAfterLabel)."
+            fa = "حرکت درخشان (!!)! قربانی تاکتیکی $playedSan با وجود در خطر گذاشتن مهره، برتری یا نجات بازی را رقم می‌زند ($evalBeforeLabel ← $evalAfterLabel)."
         }
-        onlyGoodMove && loss <= 0.025 && afterExp >= 0.45 -> {
+        onlyGoodMove && afterExp >= 0.40 -> {
             cls = MoveClassification.GREAT; critical = true
-            en = "$playedSan was the only move maintaining a clear edge or saving the position."
-            fa = "حرکت $playedSan تنها حرکت نجات‌بخش یا حفظ‌کننده برتری بود."
+            en = "Great move! $playedSan was the only strong reply preserving the position ($evalAfterLabel)."
+            fa = "حرکت عالی (!)! $playedSan تنها پاسخ دقیق برای حفظ برتری یا نجات پوزیسیون بود ($evalAfterLabel)."
         }
-        isEngineBest || loss <= 0.01 -> {
+        isEngineBest || loss <= 0.012 -> {
             cls = MoveClassification.BEST
-            en = "$playedSan matches the engine's top choice at the searched depth."
-            fa = "حرکت $playedSan بهترین انتخاب موتور در عمق جستجو شده است."
+            en = "Coach: $playedSan is the top engine choice ($evalAfterLabel)."
+            fa = "مربی: حرکت $playedSan بهترین انتخاب موتور در این وضعیت است ($evalAfterLabel)."
         }
-        loss <= 0.03 -> {
+        loss <= 0.032 -> {
             cls = MoveClassification.EXCELLENT
-            en = "$playedSan is nearly indistinguishable from the top engine move."
-            fa = "حرکت $playedSan بسیار دقیق است و تقریباً هم‌ارز بهترین حرکت است."
+            en = "Coach: $playedSan is very accurate ($evalAfterLabel). Nearly identical to ${alt ?: "the top move"}."
+            fa = "مربی: حرکت $playedSan بسیار دقیق است ($evalAfterLabel) و تقریباً هم‌ارز ${alt ?: "بهترین حرکت"} است."
         }
-        loss <= 0.065 -> {
+        loss <= 0.068 -> {
             cls = MoveClassification.GOOD
-            en = "$playedSan keeps the position playable with only minor imprecision."
-            fa = "حرکت $playedSan حرکتی قابل قبول با افت جزئی است."
+            en = "Coach: $playedSan is solid ($evalAfterLabel), though ${alt ?: "a slightly sharper move"} kept more pressure."
+            fa = "مربی: حرکت $playedSan قابل قبول است ($evalAfterLabel)، اما ${alt ?: "گزینه دقیق‌تر"} فشار بیشتری حفظ می‌کرد."
         }
         hadForcedMate && !keptForcedMate -> {
             cls = MoveClassification.MISSED_WIN; critical = true
-            en = "$playedSan missed a forced checkmate sequence."
-            fa = "حرکت $playedSan فرصت مات اجباری را از دست داد."
+            en = "Missed Win! $playedSan missed a forced checkmate. Better was ${alt ?: "the forcing line"}."
+            fa = "فرصت از دست رفته! با $playedSan یک مات اجباری از دست رفت. بهترین حرکت: ${alt ?: "شاخه اجباری"}."
         }
-        beforeExp >= 0.80 && afterExp <= 0.58 && loss >= 0.18 -> {
+        beforeExp >= 0.78 && afterExp <= 0.58 && loss >= 0.16 -> {
             cls = MoveClassification.MISSED_WIN; critical = true
-            en = "$playedSan let a winning advantage slip away."
-            fa = "حرکت $playedSan برتری قاطع برنده را از دست داد."
+            en = "Missed Win! $playedSan let a winning edge slip ($evalBeforeLabel → $evalAfterLabel). Look at ${alt ?: "the engine line"}."
+            fa = "فرصت از دست رفته! $playedSan برتری قاطع برنده را از دست داد ($evalBeforeLabel ← $evalAfterLabel). حرکت بهتر: ${alt ?: "پیشنهاد موتور"}."
         }
-        loss <= 0.115 -> {
+        loss <= 0.12 -> {
             cls = MoveClassification.INACCURACY
-            en = "$playedSan drops precision (~%.2f pawns). Consider the stronger alternative.".format(cpLoss / 100.0)
-            fa = "حرکت $playedSan دقت کمتری دارد (حدود %.2f پیاده افت).".format(cpLoss / 100.0)
+            en = "Inaccuracy: $playedSan loses ~%.2f pawns ($evalBeforeLabel → $evalAfterLabel).".format(cpLoss / 100.0) +
+                (if (alt != null) " Coach prefers $alt." else "")
+            fa = "بی‌دقتی: حرکت $playedSan حدود %.2f پیاده افت دارد ($evalBeforeLabel ← $evalAfterLabel).".format(cpLoss / 100.0) +
+                (if (alt != null) " پیشنهاد مربی: $alt." else "")
         }
-        loss <= 0.21 -> {
+        loss <= 0.215 -> {
             cls = MoveClassification.MISTAKE; critical = true
-            en = "$playedSan makes a significant concession (~%.2f pawns).".format(cpLoss / 100.0)
-            fa = "حرکت $playedSan اشتباه قابل توجهی است (حدود %.2f پیاده افت).".format(cpLoss / 100.0)
+            en = "Mistake! $playedSan drops ~%.2f pawns ($evalBeforeLabel → $evalAfterLabel).".format(cpLoss / 100.0) +
+                (if (alt != null) " Better was $alt." else "")
+            fa = "اشتباه! حرکت $playedSan حدود %.2f پیاده افت داشت ($evalBeforeLabel ← $evalAfterLabel).".format(cpLoss / 100.0) +
+                (if (alt != null) " حرکت بهتر: $alt." else "")
         }
         else -> {
             cls = MoveClassification.BLUNDER; critical = true
-            en = "$playedSan is a serious blunder (~%.2f pawns lost). Review the tactical refutation.".format(cpLoss / 100.0)
-            fa = "حرکت $playedSan اشتباه فاحش است (حدود %.2f پیاده افت). حتماً پاسخ حریف را بررسی کنید.".format(cpLoss / 100.0)
+            en = "Blunder! $playedSan is a serious error (~%.2f pawns lost, $evalBeforeLabel → $evalAfterLabel).".format(cpLoss / 100.0) +
+                (if (alt != null) " You should play $alt instead." else "")
+            fa = "اشتباه فاحش (??)! حرکت $playedSan حدود %.2f پیاده از دست داد ($evalBeforeLabel ← $evalAfterLabel).".format(cpLoss / 100.0) +
+                (if (alt != null) " بهترین حرکت $alt بود." else "")
         }
     }
 
@@ -195,12 +210,16 @@ fun classifyMove(
 }
 
 /**
- * Runs full incremental move-by-move analysis on a StoredGame using LocalChessEngine.
- * Reports progress (0..1) so the UI updates smoothly.
+ * Runs full incremental move-by-move analysis on a StoredGame using either
+ * Stockfish 19 WASM (if downloaded & enabled) or the strengthened LocalChessEngine.
  */
 suspend fun analyzeStoredGame(
     game: StoredGame,
-    depth: Int = 2,
+    depth: Int = 3,
+    engineName: String = "Local Kotlin Engine",
+    analyzer: suspend (fen: String, depth: Int, multiPv: Int, timeoutMs: Long) -> AnalysisResult = { fen, d, mpv, t ->
+        LocalChessEngine.analyzePosition(fen, d, mpv, t)
+    },
     onProgress: (done: Int, total: Int, latest: AnalyzedMove?) -> Unit = { _, _, _ -> }
 ): StoredGame {
     val parsed = ChessGame.parsePgn(game.pgn) ?: return game
@@ -218,12 +237,13 @@ suspend fun analyzeStoredGame(
     val criticalPlies = mutableListOf<Int>()
     var depthSum = 0
 
-    var prevEvalResult = LocalChessEngine.analyzePosition(
-        fen = replay.toFen(),
-        requestedDepth = depth,
-        multiPv = 2,
-        timeoutMs = 1800L
-    )
+    val perMoveTimeout = when {
+        engineName.contains("Stockfish") -> 4500L
+        depth >= 4 -> 3200L
+        else -> 2400L
+    }
+
+    var prevEvalResult = analyzer(replay.toFen(), depth, 2, perMoveTimeout)
 
     for (i in moves.indices) {
         currentCoroutineContext().ensureActive()
@@ -239,23 +259,21 @@ suspend fun analyzeStoredGame(
 
         val nextEvalResult = if (replay.isGameOver()) {
             val score = if (replay.isCheckmate()) {
-                // side to move is checkmated
-                val mateFor = if (replay.turn == PieceColor.BLACK) 0 else 0
-                EngineScore(cp = null, mate = mateFor).let {
-                    if (replay.turn == PieceColor.BLACK) EngineScore(cp = 10000, mate = null)
-                    else EngineScore(cp = -10000, mate = null)
-                }
+                if (replay.turn == PieceColor.BLACK) EngineScore(cp = null, mate = 1)
+                else EngineScore(cp = null, mate = -1)
             } else {
                 EngineScore(cp = 0, mate = null)
             }
-            prevEvalResult.copy(fen = fenAfter, score = score, lines = emptyList(), bestMoveUci = null, bestMoveSan = null, achievedDepth = depth)
-        } else {
-            LocalChessEngine.analyzePosition(
+            prevEvalResult.copy(
                 fen = fenAfter,
-                requestedDepth = depth,
-                multiPv = 2,
-                timeoutMs = 1800L
+                score = score,
+                lines = emptyList(),
+                bestMoveUci = null,
+                bestMoveSan = null,
+                achievedDepth = depth
             )
+        } else {
+            analyzer(fenAfter, depth, 2, perMoveTimeout)
         }
 
         val secondScore = prevEvalResult.lines.getOrNull(1)?.score
@@ -268,6 +286,7 @@ suspend fun analyzeStoredGame(
             evalBefore = prevEvalResult.score,
             evalAfter = nextEvalResult.score,
             bestMoveUci = prevEvalResult.bestMoveUci,
+            bestMoveSan = prevEvalResult.bestMoveSan,
             secondBestScore = secondScore,
             isBook = isBook
         )
@@ -322,6 +341,7 @@ suspend fun analyzeStoredGame(
         requestedDepth = depth,
         avgAchievedDepth = if (total > 0) depthSum.toDouble() / total else 0.0,
         accuracyModel = "sigmoid-cp",
+        engineName = engineName,
         completedAt = System.currentTimeMillis()
     )
 

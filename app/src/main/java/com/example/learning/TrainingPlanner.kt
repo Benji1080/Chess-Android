@@ -253,8 +253,9 @@ object TrainingPlanner {
         }
 
         val analyzed = games.filter { it.summary != null }
-        val avgAcc = if (analyzed.isNotEmpty()) {
-            analyzed.sumOf { ((it.summary!!.whiteAccuracy + it.summary!!.blackAccuracy) / 2.0) } / analyzed.size
+        val summaries = analyzed.mapNotNull { it.summary }
+        val avgAcc = if (summaries.isNotEmpty()) {
+            summaries.sumOf { (it.whiteAccuracy + it.blackAccuracy) / 2.0 } / summaries.size
         } else null
         val correctAttempts = attempts.count { it.correct }
         val puzzleRate = if (attempts.isNotEmpty()) ((correctAttempts.toDouble() / attempts.size) * 100).roundToInt() else null

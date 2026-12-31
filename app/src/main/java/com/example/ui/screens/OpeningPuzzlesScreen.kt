@@ -136,9 +136,8 @@ fun OpeningPuzzlesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.LineStrong, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -263,9 +262,8 @@ fun OpeningPuzzlesScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                        .padding(12.dp)
                 ) {
-                    Column {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -314,7 +312,13 @@ fun OpeningPuzzlesScreen(
                         if (applied.move.uci.equals(expected.uci, ignoreCase = true) ||
                             (promo == null && expected.uci.startsWith(applied.move.uci, ignoreCase = true))
                         ) {
-                            ChessSoundPlayer.playMove(context, applied.move.captured != null, g.inCheck(g.turn))
+                            ChessSoundPlayer.playMove(
+                                context,
+                                isCapture = applied.move.captured != null,
+                                isCheck = g.inCheck(g.turn),
+                                isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                                isPromotion = applied.move.promotion != null
+                            )
                             boardFen = expected.fenAfter
                             lastFrom = expected.from
                             lastTo = expected.to
@@ -322,6 +326,7 @@ fun OpeningPuzzlesScreen(
                             val nextIdx = stepIdx + 1
                             if (nextIdx >= p.steps.size) {
                                 status = "solved"
+                                ChessSoundPlayer.playSuccess(context)
                                 val outcome = when {
                                     madeMiss -> "miss"
                                     usedHint -> "hint"
@@ -336,7 +341,12 @@ fun OpeningPuzzlesScreen(
                                 waitingOpponent = true
                                 scope.launch {
                                     delay(420L)
-                                    ChessSoundPlayer.playMove(context, false, false)
+                                    ChessSoundPlayer.playMove(
+                                        context,
+                                        isCapture = oppStep.san.contains("x"),
+                                        isCheck = oppStep.san.contains("+") || oppStep.san.contains("#"),
+                                        isCastle = oppStep.san.startsWith("O-O")
+                                    )
                                     boardFen = oppStep.fenAfter
                                     lastFrom = oppStep.from
                                     lastTo = oppStep.to
@@ -344,6 +354,7 @@ fun OpeningPuzzlesScreen(
                                     waitingOpponent = false
                                     if (stepIdx >= p.steps.size) {
                                         status = "solved"
+                                        ChessSoundPlayer.playSuccess(context)
                                         val outcome = when {
                                             madeMiss -> "miss"
                                             usedHint -> "hint"
@@ -360,7 +371,7 @@ fun OpeningPuzzlesScreen(
                             status = "wrong"
                             lastFrom = from
                             lastTo = to
-                            ChessSoundPlayer.playMove(context, false, false)
+                            ChessSoundPlayer.playWrong(context)
                         }
                     }
                 )
@@ -374,10 +385,9 @@ fun OpeningPuzzlesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, ChessColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(12.dp)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -411,9 +421,8 @@ fun OpeningPuzzlesScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, ChessColors.ChessGreen.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                            .padding(12.dp)
                     ) {
-                        Column {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
@@ -520,9 +529,8 @@ fun OpeningPuzzlesScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(14.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
                     Text(
                         tr(language, "تسلط بر خانواده‌های گشایش", "Mastery by Opening"),
                         style = MaterialTheme.typography.titleMedium

@@ -118,6 +118,7 @@ fun PlayVsBotScreen(
         botThinking = false
         gameResult = result
         resultReason = reason
+        ChessSoundPlayer.playGameOver(context)
         if (game.getSanHistory().isNotEmpty()) {
             val stored = SparringAndClock.buildSparringStoredGame(game, playerColor, prefs.playerName, prefs.playerElo, tier, result)
             savedGame = stored
@@ -152,7 +153,13 @@ fun PlayVsBotScreen(
                     lastFrom = applied.move.fromSq
                     lastTo = applied.move.toSq
                     sanHistory = game.getSanHistory()
-                    ChessSoundPlayer.playMove(context, applied.move.captured != null, game.inCheck())
+                    ChessSoundPlayer.playMove(
+                        context = context,
+                        isCapture = applied.move.captured != null,
+                        isCheck = game.inCheck(),
+                        isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                        isPromotion = applied.move.promotion != null
+                    )
                     if (game.isCheckmate()) {
                         val r = if (game.turn == PieceColor.WHITE) "0-1" else "1-0"
                         finishGame(r, tr(language, "کیش و مات", "Checkmate"))
@@ -227,9 +234,9 @@ fun PlayVsBotScreen(
                 Surface(
                     color = ChessColors.Surface,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp)).padding(14.dp)
+                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(tr(language, "سطح حریف", "Opponent Strength"), style = MaterialTheme.typography.titleMedium)
                         SparringAndClock.SPARRING_TIERS.forEach { t ->
                             val selected = t.id == selectedTierId
@@ -258,9 +265,9 @@ fun PlayVsBotScreen(
                 Surface(
                     color = ChessColors.Surface,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp)).padding(14.dp)
+                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(tr(language, "رنگ مهره‌ها", "Play As"), style = MaterialTheme.typography.titleMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("w" to tr(language, "سفید", "White"), "random" to tr(language, "تصادفی", "Random"), "b" to tr(language, "سیاه", "Black")).forEach { (id, lbl) ->
@@ -345,7 +352,13 @@ fun PlayVsBotScreen(
                     lastFrom = applied.move.fromSq
                     lastTo = applied.move.toSq
                     sanHistory = game.getSanHistory()
-                    ChessSoundPlayer.playMove(context, applied.move.captured != null, game.inCheck())
+                    ChessSoundPlayer.playMove(
+                        context = context,
+                        isCapture = applied.move.captured != null,
+                        isCheck = game.inCheck(),
+                        isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                        isPromotion = applied.move.promotion != null
+                    )
                     when {
                         game.isCheckmate() -> finishGame(if (game.turn == PieceColor.WHITE) "0-1" else "1-0", tr(language, "کیش و مات", "Checkmate"))
                         game.isDraw() -> finishGame("1/2-1/2", tr(language, "مساوی", "Draw"))
@@ -414,9 +427,9 @@ fun PlayVsBotScreen(
                 Surface(
                     color = ChessColors.Surface,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.ChessGreen, RoundedCornerShape(12.dp)).padding(16.dp)
+                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.ChessGreen, RoundedCornerShape(12.dp))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("$res · $resultReason", style = MaterialTheme.typography.titleLarge, color = ChessColors.Gold)
                         savedGame?.let { sg ->
                             ChessPrimaryButton(
@@ -455,19 +468,21 @@ fun PlayVsBotScreen(
                 Surface(
                     color = ChessColors.Surface,
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(10.dp)).padding(12.dp)
+                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(10.dp))
                 ) {
-                    if (sanHistory.isEmpty()) {
-                        Text(tr(language, "نوبت حرکت اول...", "Waiting for first move..."), color = ChessColors.IvoryDim, fontSize = 12.sp)
-                    } else {
-                        Text(
-                            text = sanHistory.chunked(2).mapIndexed { idx, pair ->
-                                "${idx + 1}. ${pair.joinToString(" ")}"
-                            }.joinToString("   "),
-                            fontFamily = JetBrainsMonoFamily,
-                            fontSize = 12.sp,
-                            color = ChessColors.IvoryMuted
-                        )
+                    Box(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                        if (sanHistory.isEmpty()) {
+                            Text(tr(language, "نوبت حرکت اول...", "Waiting for first move..."), color = ChessColors.IvoryDim, fontSize = 12.sp)
+                        } else {
+                            Text(
+                                text = sanHistory.chunked(2).mapIndexed { idx, pair ->
+                                    "${idx + 1}. ${pair.joinToString(" ")}"
+                                }.joinToString("   "),
+                                fontFamily = JetBrainsMonoFamily,
+                                fontSize = 12.sp,
+                                color = ChessColors.IvoryMuted
+                            )
+                        }
                     }
                 }
             }

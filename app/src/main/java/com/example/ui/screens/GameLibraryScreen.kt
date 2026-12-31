@@ -297,10 +297,9 @@ fun GameLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Danger.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -325,10 +324,9 @@ fun GameLibraryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.ChessGreen.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
-                        .padding(12.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -404,9 +402,9 @@ fun GameLibraryScreen(
                 Surface(
                     color = ChessColors.Surface,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp)).padding(24.dp)
+                    modifier = Modifier.fillMaxWidth().border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             tr(language, "بازی محلی‌ای با این فیلتر پیدا نشد.", "No local games match this filter."),
                             color = ChessColors.IvoryMuted,

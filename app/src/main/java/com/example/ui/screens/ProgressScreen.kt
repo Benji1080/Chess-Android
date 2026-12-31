@@ -59,10 +59,9 @@ fun ProgressScreen(
         TrainingPlanner.computeDailyStreakAndSummary(games, attempts, sessions)
     }
     val accuracyPoints = remember(games) {
-        games.filter { it.summary != null }
-            .sortedBy { it.date }
+        games.sortedBy { it.date }
+            .mapNotNull { g -> g.summary?.let { ((it.whiteAccuracy + it.blackAccuracy) / 2.0).toFloat() } }
             .takeLast(12)
-            .map { ((it.summary!!.whiteAccuracy + it.summary!!.blackAccuracy) / 2.0).toFloat() }
     }
     val minutesByDay = remember(sessions, snapshots) {
         val grouped = sessions.groupBy { it.date }.mapValues { (_, list) -> list.sumOf { it.minutes } }
@@ -118,9 +117,8 @@ fun ProgressScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Text(tr(language, "فعالیت ۷ روز اخیر", "Last 7 Days Activity"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -164,9 +162,8 @@ fun ProgressScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Text(tr(language, "روند دقت بازی‌های تحلیل‌شده", "Analyzed Game Accuracy Trend"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     if (accuracyPoints.isEmpty()) {
@@ -219,9 +216,8 @@ fun ProgressScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .border(1.dp, ChessColors.Hairline, RoundedCornerShape(12.dp))
-                    .padding(16.dp)
             ) {
-                Column {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                     Text(tr(language, "دقایق تمرین ثبت‌شده", "Logged Training Minutes"), style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(12.dp))
                     if (minutesByDay.isEmpty()) {

@@ -141,6 +141,7 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
     val toastMessage by vm.toastMessage.collectAsState()
     val chessComState by vm.chessComState.collectAsState()
     val pendingChessComQuery by vm.pendingChessComQuery.collectAsState()
+    val stockfishState by vm.stockfishState.collectAsState()
 
     val lang = prefs.language
     val layoutDir = if (lang == Language.FA) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -468,7 +469,8 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
                                                         if (n > 0) tr(lang, "$n معمای جدید ساخته شد!", "$n new puzzles extracted!")
                                                         else tr(lang, "معمای جدیدی یافت نشد.", "No new puzzles found.")
                                                     )
-                                                }
+                                                },
+                                                onOpenEngineSettings = { vm.navigate(NavRoute.SETTINGS) }
                                             )
                                             NavRoute.LIBRARY -> GameLibraryScreen(
                                                 language = lang,
@@ -547,7 +549,11 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
                                             NavRoute.SETTINGS -> SettingsScreen(
                                                 language = lang,
                                                 prefs = prefs,
+                                                stockfishState = stockfishState,
                                                 onUpdatePrefs = { vm.updatePreferences(it) },
+                                                onDownloadStockfish = { vm.downloadStockfish(it) },
+                                                onCancelStockfishDownload = { vm.cancelStockfishDownload() },
+                                                onDeleteStockfish = { vm.deleteStockfish(it) },
                                                 onExportBackup = { vm.exportBackupJson() },
                                                 onRestoreBackup = { vm.restoreBackupJson(it) },
                                                 onWipeAll = { vm.wipeAllData() },
