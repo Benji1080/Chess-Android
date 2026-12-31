@@ -10,18 +10,25 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
+  build-and-release:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
+
+      - name: Set up Android SDK (API 36)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -29,7 +36,7 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Ensure signing keystore exists for CI build
+      - name: Ensure signing keystore exists
         run: |
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
@@ -42,28 +49,45 @@ jobs:
           fi
 
       - name: Build Android Release APK
-        run: ./gradlew :app:assembleRelease --stacktrace
+        run: ./gradlew :app:assembleRelease --no-daemon --stacktrace
 
-      - name: Copy APK with clean download name
+      - name: Prepare APK file for release
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/ChessEvolutionAI-android.apk
+          ls -lh dist/ChessEvolutionAI-android.apk
 
-      - name: Upload APK Artifact
+      - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: ChessEvolutionAI-android-apk
           path: dist/ChessEvolutionAI-android.apk
 
-      - name: Create or update GitHub Release
-        if: github.event_name == 'push'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Chess Evolution AI (Latest Android APK)' }}
-          body: |
-            Download **ChessEvolutionAI-android.apk** directly from Assets below to install on Android 8.0+ (API 26+).
-            Includes offline chess engine, game review, Chess.com username import, spaced-repetition puzzles, opening repertoire, and endgame academy.
-          files: dist/ChessEvolutionAI-android.apk
-          prerelease: false
-          make_latest: "true"
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_FILE="dist/ChessEvolutionAI-android.apk"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="Chess Evolution AI ${TAG}"
+          else
+            TAG="latest"
+            TITLE="Chess Evolution AI (Android APK)"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -fa "${TAG}" -m "${TITLE}"
+            git push origin "${TAG}" --force
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${APK_FILE}" --clobber
+            gh release edit "${TAG}" --title "${TITLE}" --latest
+          else
+            gh release create "${TAG}" "${APK_FILE}" \
+              --title "${TITLE}" \
+              --notes "Download **ChessEvolutionAI-android.apk** from Assets below to install on Android 8.0+ (API 26+). Includes offline engine, game analysis, Chess.com username import, spaced-repetition puzzles, opening repertoire, and endgame academy." \
+              --latest
+          fi
