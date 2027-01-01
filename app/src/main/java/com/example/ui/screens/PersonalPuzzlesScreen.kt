@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +26,7 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +43,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.ChessSoundPlayer
 import com.example.chess.ChessGame
+import com.example.engine.ContinuationForecast
+import com.example.engine.MoveCheckVerdict
+import com.example.engine.PredictedMoveStep
 import com.example.learning.SpacedRepetition
 import com.example.model.Language
 import com.example.model.NavRoute
@@ -67,10 +71,13 @@ import com.example.model.UserPreferences
 import com.example.ui.components.BoardArrow
 import com.example.ui.components.ChessBoardView
 import com.example.ui.components.ChessPrimaryButton
+import com.example.ui.components.ContinuationForecastCard
 import com.example.ui.i18n.THEME_LABELS
 import com.example.ui.i18n.tr
 import com.example.ui.theme.ChessColors
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class PuzzleFilter { DUE, ALL, PERSONAL }
 private enum class PuzzleAttemptState { SOLVING, CORRECT, WRONG, REVEALED }
@@ -80,23 +87,41 @@ fun PersonalPuzzlesScreen(
     language: Language,
     prefs: UserPreferences,
     puzzles: List<PersonalPuzzle>,
+    onPredictReply: suspend (fen: String) -> PredictedMoveStep?,
+    onEvaluateCandidate: suspend (fen: String, playedUci: String, curatedBestUci: String?) -> MoveCheckVerdict,
+    onPredictContinuation: suspend (fen: String) -> ContinuationForecast,
     onRecordAttempt: (PersonalPuzzle, Boolean, Long, Boolean, String) -> Unit,
     onDeletePuzzle: (String) -> Unit,
     onClearAll: () -> Unit,
     onNavigate: (NavRoute) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var filter by remember { mutableStateOf(PuzzleFilter.DUE) }
     var currentId by remember { mutableStateOf<String?>(null) }
     var attemptState by remember { mutableStateOf(PuzzleAttemptState.SOLVING) }
     var usedHint by remember { mutableStateOf(false) }
     var showHintArrow by remember { mutableStateOf(false) }
+    var hintArrowUci by remember { mutableStateOf<String?>(null) }
     var startTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var boardFen by remember { mutableStateOf("") }
+    var move2StartFen by remember { mutableStateOf<String?>(null) }
     var lastFrom by remember { mutableStateOf<String?>(null) }
     var lastTo by remember { mutableStateOf<String?>(null) }
+    var stepNumber by remember { mutableIntStateOf(1) } // 1 = guess move 1, 2 = guess move 2
+    var busyThinking by remember { mutableStateOf(false) }
     var wrongCount by remember { mutableIntStateOf(0) }
+    var move2HintNote by remember { mutableStateOf<String?>(null) }
+    var firstMoveUciPlayed by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+
+    // 5-move continuation forecast state (triggered after guessing move 1 & move 2!)
+    var forecastLoading by remember { mutableStateOf(false) }
+    var forecast by remember { mutableStateOf<ContinuationForecast?>(null) }
+    var forecastPly by remember { mutableIntStateOf(0) }
+    var forecastAutoPlay by remember { mutableStateOf(false) }
+    var baseAfterSolvedFrom by remember { mutableStateOf<String?>(null) }
+    var baseAfterSolvedTo by remember { mutableStateOf<String?>(null) }
 
     val dueCount = remember(puzzles) { puzzles.count { SpacedRepetition.isPuzzleDue(it) } }
     val personalCount = remember(puzzles) { puzzles.count { !it.isSample } }
@@ -115,42 +140,101 @@ fun PersonalPuzzlesScreen(
         filtered.find { it.id == currentId } ?: filtered.firstOrNull()
     }
 
+    fun resetPuzzleState(p: PersonalPuzzle) {
+        currentId = p.id
+        boardFen = p.fen
+        move2StartFen = null
+        attemptState = PuzzleAttemptState.SOLVING
+        usedHint = false
+        showHintArrow = false
+        hintArrowUci = null
+        lastFrom = null
+        lastTo = null
+        stepNumber = 1
+        busyThinking = false
+        wrongCount = 0
+        move2HintNote = null
+        firstMoveUciPlayed = null
+        forecastLoading = false
+        forecast = null
+        forecastPly = 0
+        forecastAutoPlay = false
+        baseAfterSolvedFrom = null
+        baseAfterSolvedTo = null
+        startTimeMs = System.currentTimeMillis()
+    }
+
     LaunchedEffect(activePuzzle?.id) {
-        if (activePuzzle != null) {
-            currentId = activePuzzle.id
-            boardFen = activePuzzle.fen
-            attemptState = PuzzleAttemptState.SOLVING
-            usedHint = false
-            showHintArrow = false
-            lastFrom = null
-            lastTo = null
-            wrongCount = 0
-            startTimeMs = System.currentTimeMillis()
+        activePuzzle?.let { resetPuzzleState(it) }
+    }
+
+    fun launchForecast(fenAfterMove2: String, fromSq: String?, toSq: String?) {
+        baseAfterSolvedFrom = fromSq
+        baseAfterSolvedTo = toSq
+        forecastLoading = true
+        forecast = null
+        forecastPly = 0
+        forecastAutoPlay = false
+        scope.launch {
+            val res = onPredictContinuation(fenAfterMove2)
+            forecast = res
+            forecastLoading = false
         }
+    }
+
+    fun jumpForecastPly(target: Int) {
+        val fc = forecast ?: return
+        val clamped = target.coerceIn(0, fc.steps.size)
+        if (clamped == forecastPly) return
+        forecastPly = clamped
+        if (clamped == 0) {
+            boardFen = fc.baseFen
+            lastFrom = baseAfterSolvedFrom
+            lastTo = baseAfterSolvedTo
+            ChessSoundPlayer.playMove(context)
+        } else {
+            val st = fc.steps[clamped - 1]
+            boardFen = st.fenAfter
+            lastFrom = st.from
+            lastTo = st.to
+            ChessSoundPlayer.playMove(
+                context,
+                isCapture = st.isCapture,
+                isCheck = st.isCheck,
+                isCastle = st.isCastle,
+                isPromotion = st.isPromotion
+            )
+        }
+    }
+
+    LaunchedEffect(forecastAutoPlay, forecastPly, forecast) {
+        val fc = forecast ?: return@LaunchedEffect
+        if (!forecastAutoPlay) return@LaunchedEffect
+        if (forecastPly >= fc.steps.size) {
+            forecastAutoPlay = false
+            return@LaunchedEffect
+        }
+        delay(720L)
+        jumpForecastPly(forecastPly + 1)
     }
 
     fun moveToNext() {
         if (filtered.isEmpty()) return
         val idx = filtered.indexOfFirst { it.id == activePuzzle?.id }
         val next = filtered[(idx + 1) % filtered.size]
-        currentId = next.id
-        boardFen = next.fen
-        attemptState = PuzzleAttemptState.SOLVING
-        usedHint = false
-        showHintArrow = false
-        lastFrom = null
-        lastTo = null
-        wrongCount = 0
-        startTimeMs = System.currentTimeMillis()
+        resetPuzzleState(next)
     }
 
-    val hintArrows = remember(activePuzzle, showHintArrow, attemptState, prefs.showArrows) {
+    val hintArrows = remember(activePuzzle, showHintArrow, hintArrowUci, attemptState, stepNumber, prefs.showArrows) {
         if (!prefs.showArrows || activePuzzle == null) return@remember emptyList()
-        if (showHintArrow || attemptState == PuzzleAttemptState.REVEALED || attemptState == PuzzleAttemptState.CORRECT) {
-            val uci = activePuzzle.solutionUci.firstOrNull() ?: return@remember emptyList()
-            if (uci.length >= 4) listOf(BoardArrow(uci.substring(0, 2), uci.substring(2, 4), ChessColors.ChessGreen.copy(alpha = 0.85f)))
-            else emptyList()
-        } else emptyList()
+        val uci = when {
+            showHintArrow && hintArrowUci != null -> hintArrowUci
+            showHintArrow && stepNumber == 1 -> activePuzzle.solutionUci.firstOrNull()
+            attemptState == PuzzleAttemptState.REVEALED -> activePuzzle.solutionUci.firstOrNull()
+            else -> null
+        } ?: return@remember emptyList()
+        if (uci.length >= 4) listOf(BoardArrow(uci.substring(0, 2), uci.substring(2, 4), ChessColors.ChessGreen.copy(alpha = 0.85f)))
+        else emptyList()
     }
 
     LazyColumn(
@@ -238,7 +322,10 @@ fun PersonalPuzzlesScreen(
                         .fillMaxWidth()
                         .border(1.dp, ChessColors.Hairline, RoundedCornerShape(14.dp))
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
                         Icon(Icons.Filled.CheckCircle, null, tint = ChessColors.ChessGreen, modifier = Modifier.size(40.dp))
                         Spacer(Modifier.height(10.dp))
                         Text(
@@ -302,14 +389,28 @@ fun PersonalPuzzlesScreen(
                                     )
                                 }
                                 Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (activePuzzle.sideToMove == PieceColor.WHITE)
-                                        tr(language, "نوبت سفید", "White to move")
-                                    else tr(language, "نوبت سیاه", "Black to move"),
-                                    color = ChessColors.Ivory,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Surface(
+                                    color = if (stepNumber == 2 || attemptState == PuzzleAttemptState.CORRECT)
+                                        ChessColors.ChessGreen.copy(alpha = 0.18f)
+                                    else ChessColors.Blue.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        when {
+                                            attemptState == PuzzleAttemptState.CORRECT ->
+                                                tr(language, "پیش‌بینی ۵ حرکت فعال", "5-Move Forecast")
+                                            stepNumber == 2 ->
+                                                tr(language, "حرکت ۲ از ۲", "Move 2 / 2")
+                                            else ->
+                                                tr(language, "حرکت ۱ از ۲", "Move 1 / 2")
+                                        },
+                                        color = if (stepNumber == 2 || attemptState == PuzzleAttemptState.CORRECT)
+                                            ChessColors.ChessGreen else ChessColors.Blue,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
                             }
                             Text(
                                 text = "~${activePuzzle.difficulty}",
@@ -320,26 +421,56 @@ fun PersonalPuzzlesScreen(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            tr(language, activePuzzle.goalFa, activePuzzle.goalEn),
+                            if (stepNumber == 2 && attemptState == PuzzleAttemptState.SOLVING) {
+                                tr(
+                                    language,
+                                    "عالی! حرکت اول درست بود. حالا حرکت دوم را حدس بزنید تا ۵ حرکت بعد پیش‌بینی شود.",
+                                    "Great! Move 1 was right. Find Move 2 to unlock the 5-move engine forecast."
+                                )
+                            } else {
+                                tr(language, activePuzzle.goalFa, activePuzzle.goalEn)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = ChessColors.Ivory
                         )
                         Spacer(Modifier.height(4.dp))
-                        Text(
-                            "${activePuzzle.sourceGameTitle} · #${activePuzzle.sourceMoveNumber} · " +
-                                tr(language, "فاصله مرور: ${activePuzzle.intervalDays} روز", "Interval: ${activePuzzle.intervalDays}d"),
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "${activePuzzle.sourceGameTitle} · #${activePuzzle.sourceMoveNumber} · " +
+                                    tr(language, "فاصله مرور: ${activePuzzle.intervalDays} روز", "Interval: ${activePuzzle.intervalDays}d"),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (busyThinking) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(
+                                        color = ChessColors.Gold,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        tr(language, "پاسخ حریف...", "Checking..."),
+                                        color = ChessColors.Gold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
 
-            // Board
+            // Board with smooth animated glide transitions
             item {
                 ChessBoardView(
                     fen = boardFen.ifBlank { activePuzzle.fen },
                     flipped = activePuzzle.sideToMove == PieceColor.BLACK,
-                    interactive = attemptState == PuzzleAttemptState.SOLVING,
+                    interactive = attemptState == PuzzleAttemptState.SOLVING && !busyThinking,
                     allowedColor = activePuzzle.sideToMove,
                     boardThemeId = prefs.boardTheme,
                     pieceSetId = prefs.pieceSet,
@@ -348,37 +479,147 @@ fun PersonalPuzzlesScreen(
                     lastMoveTo = lastTo,
                     arrows = hintArrows,
                     onMove = { from, to, promo ->
-                        if (attemptState != PuzzleAttemptState.SOLVING) return@ChessBoardView
-                        val g = ChessGame(activePuzzle.fen)
-                        val applied = g.move(from, to, promo) ?: return@ChessBoardView
-                        val uci = applied.move.uci
-                        val accepted = activePuzzle.acceptedFirstMovesUci.ifEmpty {
-                            listOfNotNull(activePuzzle.solutionUci.firstOrNull())
-                        }
-                        val isCorrect = accepted.any { it.equals(uci, ignoreCase = true) } ||
-                            (promo == null && accepted.any { it.startsWith(uci, ignoreCase = true) })
-                        val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(100L)
-                        lastFrom = from
-                        lastTo = to
-                        if (isCorrect) {
-                            boardFen = applied.fenAfter
-                            attemptState = PuzzleAttemptState.CORRECT
-                            ChessSoundPlayer.playMove(
-                                context,
-                                isCapture = applied.move.captured != null,
-                                isCheck = g.inCheck(g.turn),
-                                isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
-                                isPromotion = applied.move.promotion != null
-                            )
-                            ChessSoundPlayer.playSuccess(context)
-                            onRecordAttempt(activePuzzle, true, elapsed, usedHint, uci)
+                        if (attemptState != PuzzleAttemptState.SOLVING || busyThinking) return@ChessBoardView
+
+                        if (stepNumber == 1) {
+                            val g = ChessGame(activePuzzle.fen)
+                            val applied = g.move(from, to, promo) ?: return@ChessBoardView
+                            val uci = applied.move.uci
+                            val accepted = activePuzzle.acceptedFirstMovesUci.ifEmpty {
+                                listOfNotNull(activePuzzle.solutionUci.firstOrNull())
+                            }
+                            val isCorrect = accepted.any { it.equals(uci, ignoreCase = true) } ||
+                                (promo == null && accepted.any { it.startsWith(uci, ignoreCase = true) })
+                            val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(100L)
+                            lastFrom = from
+                            lastTo = to
+
+                            if (isCorrect) {
+                                firstMoveUciPlayed = uci
+                                boardFen = applied.fenAfter
+                                showHintArrow = false
+                                hintArrowUci = null
+                                ChessSoundPlayer.playMove(
+                                    context,
+                                    isCapture = applied.move.captured != null,
+                                    isCheck = g.inCheck(g.turn),
+                                    isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                                    isPromotion = applied.move.promotion != null
+                                )
+                                if (g.isGameOver()) {
+                                    attemptState = PuzzleAttemptState.CORRECT
+                                    ChessSoundPlayer.playSuccess(context)
+                                    onRecordAttempt(activePuzzle, true, elapsed, usedHint, uci)
+                                    launchForecast(applied.fenAfter, from, to)
+                                } else {
+                                    // Play opponent reply smoothly, then prompt for Move 2
+                                    busyThinking = true
+                                    scope.launch {
+                                        val fenAfterUser1 = applied.fenAfter
+                                        val curatedOpp = activePuzzle.solutionUci.getOrNull(1)
+                                        val oppStep = if (curatedOpp != null) {
+                                            val og = ChessGame(fenAfterUser1)
+                                            val oppMoveNumber = og.fullmoveNumber
+                                            val oApp = og.moveUci(curatedOpp)
+                                            if (oApp != null) {
+                                                PredictedMoveStep(
+                                                    plyOffset = 1,
+                                                    moveNumber = oppMoveNumber,
+                                                    color = oApp.move.color,
+                                                    san = oApp.san,
+                                                    uci = oApp.move.uci,
+                                                    from = oApp.move.fromSq,
+                                                    to = oApp.move.toSq,
+                                                    fenBefore = fenAfterUser1,
+                                                    fenAfter = oApp.fenAfter,
+                                                    isCapture = oApp.move.captured != null,
+                                                    isCheck = og.inCheck(og.turn),
+                                                    isCastle = oApp.move.isCastleKingSide || oApp.move.isCastleQueenSide,
+                                                    isPromotion = oApp.move.promotion != null
+                                                )
+                                            } else null
+                                        } else {
+                                            onPredictReply(fenAfterUser1)
+                                        }
+                                        delay(420L)
+                                        if (oppStep != null) {
+                                            lastFrom = oppStep.from
+                                            lastTo = oppStep.to
+                                            boardFen = oppStep.fenAfter
+                                            move2StartFen = oppStep.fenAfter
+                                            ChessSoundPlayer.playMove(
+                                                context,
+                                                isCapture = oppStep.isCapture,
+                                                isCheck = oppStep.isCheck,
+                                                isCastle = oppStep.isCastle,
+                                                isPromotion = oppStep.isPromotion
+                                            )
+                                            if (ChessGame(oppStep.fenAfter).isGameOver()) {
+                                                attemptState = PuzzleAttemptState.CORRECT
+                                                ChessSoundPlayer.playSuccess(context)
+                                                onRecordAttempt(activePuzzle, true, elapsed, usedHint, uci)
+                                                launchForecast(oppStep.fenAfter, oppStep.from, oppStep.to)
+                                            } else {
+                                                stepNumber = 2
+                                            }
+                                        } else {
+                                            attemptState = PuzzleAttemptState.CORRECT
+                                            ChessSoundPlayer.playSuccess(context)
+                                            onRecordAttempt(activePuzzle, true, elapsed, usedHint, uci)
+                                            launchForecast(fenAfterUser1, from, to)
+                                        }
+                                        busyThinking = false
+                                    }
+                                }
+                            } else {
+                                wrongCount += 1
+                                boardFen = applied.fenAfter
+                                attemptState = PuzzleAttemptState.WRONG
+                                ChessSoundPlayer.playWrong(context)
+                                if (wrongCount == 1) {
+                                    onRecordAttempt(activePuzzle, false, elapsed, usedHint, uci)
+                                }
+                            }
                         } else {
-                            wrongCount += 1
+                            // Step 2: evaluate user's 2nd move!
+                            val currentStartFen = move2StartFen ?: boardFen
+                            val g = ChessGame(currentStartFen)
+                            val applied = g.move(from, to, promo) ?: return@ChessBoardView
+                            val uci = applied.move.uci
+                            val curatedMove2 = activePuzzle.solutionUci.getOrNull(2)
+                            val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(100L)
+
+                            lastFrom = from
+                            lastTo = to
                             boardFen = applied.fenAfter
-                            attemptState = PuzzleAttemptState.WRONG
-                            ChessSoundPlayer.playWrong(context)
-                            if (wrongCount == 1) {
-                                onRecordAttempt(activePuzzle, false, elapsed, usedHint, uci)
+                            busyThinking = true
+                            scope.launch {
+                                val verdict = onEvaluateCandidate(currentStartFen, uci, curatedMove2)
+                                busyThinking = false
+                                if (verdict.accepted) {
+                                    showHintArrow = false
+                                    hintArrowUci = null
+                                    move2HintNote = null
+                                    attemptState = PuzzleAttemptState.CORRECT
+                                    ChessSoundPlayer.playMove(
+                                        context,
+                                        isCapture = applied.move.captured != null,
+                                        isCheck = g.inCheck(g.turn),
+                                        isCastle = applied.move.isCastleKingSide || applied.move.isCastleQueenSide,
+                                        isPromotion = applied.move.promotion != null
+                                    )
+                                    ChessSoundPlayer.playSuccess(context)
+                                    onRecordAttempt(activePuzzle, true, elapsed, usedHint, firstMoveUciPlayed ?: uci)
+                                    // Trigger the 5-move continuation forecast right after Move 1 & 2!
+                                    launchForecast(applied.fenAfter, from, to)
+                                } else {
+                                    wrongCount += 1
+                                    move2HintNote = verdict.bestSan?.let {
+                                        tr(language, "گزینه قوی‌تری مثل $it وجود داشت.", "A stronger move existed (e.g. $it).")
+                                    }
+                                    attemptState = PuzzleAttemptState.WRONG
+                                    ChessSoundPlayer.playWrong(context)
+                                }
                             }
                         }
                     }
@@ -392,12 +633,20 @@ fun PersonalPuzzlesScreen(
                         PuzzleAttemptState.CORRECT -> Triple(
                             ChessColors.ChessGreen.copy(alpha = 0.18f),
                             ChessColors.ChessGreen,
-                            tr(language, "آفرین! بهترین حرکت را پیدا کردید.", "Correct! You found the best move.")
+                            tr(
+                                language,
+                                "آفرین! حرکت اول و دوم را درست حدس زدید.",
+                                "Brilliant! You nailed moves 1 & 2."
+                            )
                         )
                         PuzzleAttemptState.WRONG -> Triple(
                             ChessColors.Danger.copy(alpha = 0.18f),
                             ChessColors.Danger,
-                            tr(language, "دقیق نیست — دوباره امتحان کنید یا راهنمایی بگیرید.", "Not quite — try again or view a hint.")
+                            move2HintNote ?: tr(
+                                language,
+                                "دقیق نیست — دوباره امتحان کنید یا راهنمایی بگیرید.",
+                                "Not quite — try again or view a hint."
+                            )
                         )
                         else -> Triple(
                             ChessColors.Blue.copy(alpha = 0.18f),
@@ -420,7 +669,7 @@ fun PersonalPuzzlesScreen(
                                     Text(
                                         text = buildString {
                                             if (activePuzzle.mistakeSan != null) append("Played: ${activePuzzle.mistakeSan}  →  ")
-                                            append("Solution: ${activePuzzle.solutionSan.joinToString(" ")}")
+                                            append("Best: ${activePuzzle.solutionSan.joinToString(" ")}")
                                         },
                                         fontFamily = JetBrainsMonoFamily,
                                         color = ChessColors.Ivory,
@@ -431,6 +680,32 @@ fun PersonalPuzzlesScreen(
                         }
                     }
                 }
+            }
+
+            // 5-Move Continuation Forecast (appears automatically after guessing Move 1 & 2!)
+            item {
+                ContinuationForecastCard(
+                    language = language,
+                    loading = forecastLoading,
+                    forecast = forecast,
+                    previewPlyIndex = forecastPly,
+                    autoPlaying = forecastAutoPlay,
+                    onSelectPly = {
+                        forecastAutoPlay = false
+                        jumpForecastPly(it)
+                    },
+                    onToggleAutoPlay = {
+                        val fc = forecast ?: return@ContinuationForecastCard
+                        if (!forecastAutoPlay && forecastPly >= fc.steps.size) {
+                            jumpForecastPly(0)
+                        }
+                        forecastAutoPlay = !forecastAutoPlay
+                    },
+                    onResetToBase = {
+                        forecastAutoPlay = false
+                        jumpForecastPly(0)
+                    }
+                )
             }
 
             // Action Controls
@@ -444,9 +719,14 @@ fun PersonalPuzzlesScreen(
                             text = tr(language, "تلاش مجدد", "Retry"),
                             icon = Icons.Filled.Refresh,
                             onClick = {
-                                boardFen = activePuzzle.fen
-                                lastFrom = null
-                                lastTo = null
+                                if (stepNumber == 2 && move2StartFen != null) {
+                                    boardFen = move2StartFen!!
+                                } else {
+                                    boardFen = activePuzzle.fen
+                                    lastFrom = null
+                                    lastTo = null
+                                }
+                                move2HintNote = null
                                 attemptState = PuzzleAttemptState.SOLVING
                             },
                             modifier = Modifier.weight(1f).testTag("puzzle_retry_btn")
@@ -457,7 +737,26 @@ fun PersonalPuzzlesScreen(
                             icon = Icons.Filled.Lightbulb,
                             onClick = {
                                 usedHint = true
-                                showHintArrow = true
+                                if (stepNumber == 2 && move2StartFen != null) {
+                                    val curated2 = activePuzzle.solutionUci.getOrNull(2)
+                                    if (curated2 != null) {
+                                        hintArrowUci = curated2
+                                        showHintArrow = true
+                                    } else {
+                                        busyThinking = true
+                                        scope.launch {
+                                            val best = onPredictReply(move2StartFen!!)
+                                            busyThinking = false
+                                            if (best != null) {
+                                                hintArrowUci = best.uci
+                                                showHintArrow = true
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    hintArrowUci = activePuzzle.solutionUci.firstOrNull()
+                                    showHintArrow = true
+                                }
                             },
                             modifier = Modifier.weight(1f).testTag("puzzle_hint_btn")
                         )
@@ -468,7 +767,9 @@ fun PersonalPuzzlesScreen(
                         onClick = {
                             usedHint = true
                             showHintArrow = true
+                            hintArrowUci = activePuzzle.solutionUci.firstOrNull()
                             attemptState = PuzzleAttemptState.REVEALED
+                            forecastAutoPlay = false
                             val g = ChessGame(activePuzzle.fen)
                             activePuzzle.solutionUci.firstOrNull()?.let { u ->
                                 if (u.length >= 4) {
@@ -477,6 +778,13 @@ fun PersonalPuzzlesScreen(
                                         boardFen = it.fenAfter
                                         lastFrom = it.move.fromSq
                                         lastTo = it.move.toSq
+                                        ChessSoundPlayer.playMove(
+                                            context,
+                                            isCapture = it.move.captured != null,
+                                            isCheck = g.inCheck(g.turn),
+                                            isCastle = it.move.isCastleKingSide || it.move.isCastleQueenSide,
+                                            isPromotion = it.move.promotion != null
+                                        )
                                     }
                                 }
                             }
@@ -497,7 +805,12 @@ fun PersonalPuzzlesScreen(
                     onClick = { moveToNext() },
                     testTag = "puzzle_next_btn",
                     leading = {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = ChessColors.ChessGreenInk, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            null,
+                            tint = ChessColors.ChessGreenInk,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 )
             }

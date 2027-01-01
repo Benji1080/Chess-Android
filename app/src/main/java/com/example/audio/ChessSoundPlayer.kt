@@ -15,11 +15,12 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 /**
- * Synthesized wooden chess piece sound player with pre-cached PCM buffers,
- * serialized playback thread, and optional haptic feedback.
+ * Clean, warm, Chess.com-inspired synthesized piece sound player.
+ * Uses 44.1 kHz pre-cached PCM buffers with soft fade edges for crisp,
+ * click-free wooden taps, captures, checks, castles, and subtle feedback chimes.
  */
 object ChessSoundPlayer {
-    private const val SAMPLE_RATE = 22050
+    private const val SAMPLE_RATE = 44100
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "chess-sound").apply { isDaemon = true }
     }
@@ -30,15 +31,19 @@ object ChessSoundPlayer {
     var checkEnabled = true
     var hapticsEnabled = true
 
-    // Pre-synthesized crisp wooden & feedback waveforms
-    private val movePcm by lazy { synthesizeWoodKnock(baseHz = 210.0, overHz = 520.0, durationSec = 0.095, noiseAmp = 0.35, gain = 0.90) }
-    private val capturePcm by lazy { synthesizeCaptureKnock() }
-    private val castlePcm by lazy { concatWithGap(movePcm, movePcm, gapMs = 95) }
-    private val checkPcm by lazy { synthesizeCheck() }
-    private val promotePcm by lazy { synthesizeChord(listOf(523.25, 659.25, 783.99), 0.14, 0.78) }
-    private val successPcm by lazy { synthesizeArpeggio(listOf(523.25, 659.25, 783.99), noteSec = 0.09, gapMs = 18, gain = 0.72) }
-    private val wrongPcm by lazy { synthesizeArpeggio(listOf(210.0, 165.0), noteSec = 0.11, gapMs = 25, gain = 0.78) }
-    private val gameOverPcm by lazy { synthesizeArpeggio(listOf(392.0, 329.63, 261.63), noteSec = 0.14, gapMs = 30, gain = 0.72) }
+    // Clean, short, rounded Chess.com-like wooden taps & warm UI chimes
+    private val movePcm by lazy { synthesizeSoftWoodTap(startHz = 215.0, endHz = 112.0, bodyHz = 360.0, durationSec = 0.068, tapAmt = 0.22, gain = 0.88) }
+    private val capturePcm by lazy { synthesizeCrispCapture() }
+    private val castlePcm by lazy {
+        val first = synthesizeSoftWoodTap(startHz = 210.0, endHz = 108.0, bodyHz = 340.0, durationSec = 0.062, tapAmt = 0.20, gain = 0.84)
+        val second = synthesizeSoftWoodTap(startHz = 248.0, endHz = 132.0, bodyHz = 410.0, durationSec = 0.056, tapAmt = 0.22, gain = 0.72)
+        concatWithGap(first, second, gapMs = 88)
+    }
+    private val checkPcm by lazy { synthesizeCleanCheck() }
+    private val promotePcm by lazy { synthesizeWarmInterval(523.25, 783.99, noteSec = 0.095, overlapMs = 42, gain = 0.60) }
+    private val successPcm by lazy { synthesizeWarmInterval(659.25, 880.0, noteSec = 0.115, overlapMs = 52, gain = 0.56) }
+    private val wrongPcm by lazy { synthesizeMutedWrong() }
+    private val gameOverPcm by lazy { synthesizeGentleGameOver() }
 
     fun playMove(
         context: Context,
@@ -49,10 +54,10 @@ object ChessSoundPlayer {
     ) {
         if (hapticsEnabled) {
             vibrate(context, when {
-                isCheck -> 36L
-                isCapture -> 26L
-                isCastle -> 22L
-                else -> 14L
+                isCheck -> 28L
+                isCapture -> 20L
+                isCastle -> 18L
+                else -> 12L
             })
         }
         if (!soundEnabled) return
@@ -68,26 +73,26 @@ object ChessSoundPlayer {
     }
 
     fun playSuccess(context: Context) {
-        if (hapticsEnabled) vibrate(context, 30L)
+        if (hapticsEnabled) vibrate(context, 24L)
         if (!soundEnabled) return
         enqueue(successPcm)
     }
 
     fun playWrong(context: Context) {
-        if (hapticsEnabled) vibrate(context, 42L)
+        if (hapticsEnabled) vibrate(context, 32L)
         if (!soundEnabled) return
         enqueue(wrongPcm)
     }
 
     fun playGameOver(context: Context) {
-        if (hapticsEnabled) vibrate(context, 45L)
+        if (hapticsEnabled) vibrate(context, 34L)
         if (!soundEnabled) return
         enqueue(gameOverPcm)
     }
 
     fun playTest(context: Context) {
-        vibrate(context, 22L)
-        enqueue(concatWithGap(movePcm, capturePcm, gapMs = 140))
+        vibrate(context, 18L)
+        enqueue(concatWithGap(movePcm, capturePcm, gapMs = 170))
     }
 
     private fun enqueue(samples: ShortArray) {
@@ -95,6 +100,11 @@ object ChessSoundPlayer {
             var track: AudioTrack? = null
             try {
                 val byteSize = samples.size * 2
+                val minBuf = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
                 track = AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
@@ -109,17 +119,13 @@ object ChessSoundPlayer {
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
-                    .setBufferSizeInBytes(byteSize.coerceAtLeast(AudioTrack.getMinBufferSize(
-                        SAMPLE_RATE,
-                        AudioFormat.CHANNEL_OUT_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT
-                    )))
+                    .setBufferSizeInBytes(byteSize.coerceAtLeast(minBuf))
                     .setTransferMode(AudioTrack.MODE_STATIC)
                     .build()
                 track.write(samples, 0, samples.size)
                 track.play()
                 val durationMs = (samples.size * 1000L) / SAMPLE_RATE
-                Thread.sleep((durationMs + 110L).coerceAtLeast(150L))
+                Thread.sleep((durationMs + 55L).coerceAtLeast(95L))
             } catch (_: Exception) {
                 // Ignore audio errors on headless/muted environments
             } finally {
@@ -129,83 +135,125 @@ object ChessSoundPlayer {
         }
     }
 
-    private fun synthesizeWoodKnock(
-        baseHz: Double,
-        overHz: Double,
+    /**
+     * Rounded, hollow wooden board tap inspired by Chess.com's move sound:
+     * gentle downward pitch sweep + muted woody overtone + low-passed micro transient.
+     */
+    private fun synthesizeSoftWoodTap(
+        startHz: Double,
+        endHz: Double,
+        bodyHz: Double,
         durationSec: Double,
-        noiseAmp: Double,
+        tapAmt: Double,
         gain: Double
     ): ShortArray {
         val count = (SAMPLE_RATE * durationSec).toInt()
-        val out = ShortArray(count)
-        val rng = Random(42)
+        val out = FloatArray(count)
+        val rng = Random(1337)
+        var phase = 0.0
+        var bodyPhase = 0.0
+        var lp1 = 0.0
+        var lp2 = 0.0
+
         for (i in 0 until count) {
             val t = i.toDouble() / SAMPLE_RATE
-            val bodyEnv = exp(-t * 34.0)
-            val clickEnv = exp(-t * 140.0)
-            val body = sin(2.0 * PI * baseHz * t) * 0.65 + sin(2.0 * PI * overHz * t) * 0.35
-            val click = (rng.nextDouble() * 2.0 - 1.0) * clickEnv * noiseAmp
-            val v = (body * bodyEnv + click) * gain
-            out[i] = (v.coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort()
+            val freq = endHz + (startHz - endHz) * exp(-t * 68.0)
+            phase += 2.0 * PI * freq / SAMPLE_RATE
+            bodyPhase += 2.0 * PI * bodyHz / SAMPLE_RATE
+
+            val attack = (t / 0.0018).coerceIn(0.0, 1.0)
+            val env = attack * exp(-t * 52.0)
+            val bodyEnv = attack * exp(-t * 82.0)
+
+            // Smooth 2-pole low-pass filtered impulse for warm wood grain (no harsh hiss)
+            val rawNoise = (rng.nextDouble() * 2.0 - 1.0) * exp(-t * 210.0)
+            lp1 += 0.28 * (rawNoise - lp1)
+            lp2 += 0.22 * (lp1 - lp2)
+
+            val tone = sin(phase) * 0.78 + sin(bodyPhase) * 0.22
+            out[i] = ((tone * env + lp2 * tapAmt * 1.9) * gain).toFloat()
         }
-        return out
+        return toSmoothPcm(out)
     }
 
-    private fun synthesizeCaptureKnock(): ShortArray {
-        val hit1 = synthesizeWoodKnock(baseHz = 165.0, overHz = 690.0, durationSec = 0.08, noiseAmp = 0.52, gain = 0.96)
-        val hit2 = synthesizeWoodKnock(baseHz = 285.0, overHz = 820.0, durationSec = 0.075, noiseAmp = 0.42, gain = 0.88)
-        return concatWithGap(hit1, hit2, gapMs = 28)
+    /**
+     * Clean, snappy capture clack: brighter wood snap meeting a muted board thock.
+     */
+    private fun synthesizeCrispCapture(): ShortArray {
+        val clack = synthesizeSoftWoodTap(startHz = 360.0, endHz = 168.0, bodyHz = 620.0, durationSec = 0.052, tapAmt = 0.34, gain = 0.90)
+        val settle = synthesizeSoftWoodTap(startHz = 185.0, endHz = 96.0, bodyHz = 290.0, durationSec = 0.068, tapAmt = 0.16, gain = 0.76)
+        return mixWithOffset(clack, settle, offsetMs = 19)
     }
 
-    private fun synthesizeCheck(): ShortArray {
-        val knock = synthesizeWoodKnock(baseHz = 220.0, overHz = 560.0, durationSec = 0.09, noiseAmp = 0.32, gain = 0.85)
-        val count = (SAMPLE_RATE * 0.22).toInt()
-        val chime = ShortArray(count)
-        for (i in 0 until count) {
+    /**
+     * Clean wooden move tap layered with a warm, understated marimba ping.
+     */
+    private fun synthesizeCleanCheck(): ShortArray {
+        val tap = synthesizeSoftWoodTap(startHz = 228.0, endHz = 118.0, bodyHz = 385.0, durationSec = 0.066, tapAmt = 0.24, gain = 0.84)
+        val pingCount = (SAMPLE_RATE * 0.19).toInt()
+        val ping = FloatArray(pingCount)
+        for (i in 0 until pingCount) {
             val t = i.toDouble() / SAMPLE_RATE
-            val env = exp(-t * 12.0)
-            val w = sin(2.0 * PI * 880.0 * t) * 0.55 + sin(2.0 * PI * 1320.0 * t) * 0.30 + sin(2.0 * PI * 1760.0 * t) * 0.15
-            chime[i] = ((w * env * 0.72).coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort()
+            val attack = (t / 0.004).coerceIn(0.0, 1.0)
+            val env = attack * exp(-t * 16.5)
+            val w = sin(2.0 * PI * 659.25 * t) * 0.82 + sin(2.0 * PI * 1318.5 * t) * 0.18
+            ping[i] = (w * env * 0.44).toFloat()
         }
-        val total = maxOf(knock.size, chime.size)
-        val out = ShortArray(total)
-        for (i in 0 until total) {
-            val a = if (i < knock.size) knock[i].toInt() else 0
-            val b = if (i < chime.size) chime[i].toInt() else 0
-            out[i] = (a + b).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
-        }
-        return out
+        return mixWithOffset(tap, toSmoothPcm(ping), offsetMs = 0)
     }
 
-    private fun synthesizeChord(freqs: List<Double>, durationSec: Double, gain: Double): ShortArray {
+    private fun synthesizeWarmInterval(
+        f1: Double,
+        f2: Double,
+        noteSec: Double,
+        overlapMs: Int,
+        gain: Double
+    ): ShortArray {
+        val n1 = synthesizeMarimbaNote(f1, noteSec, gain * 0.92)
+        val n2 = synthesizeMarimbaNote(f2, noteSec * 1.35, gain)
+        return mixWithOffset(n1, n2, offsetMs = ((noteSec * 1000).toInt() - overlapMs).coerceAtLeast(35))
+    }
+
+    private fun synthesizeMutedWrong(): ShortArray {
+        val n1 = synthesizeMarimbaNote(196.0, 0.095, 0.50)
+        val n2 = synthesizeMarimbaNote(155.56, 0.13, 0.46)
+        return mixWithOffset(n1, n2, offsetMs = 78)
+    }
+
+    private fun synthesizeGentleGameOver(): ShortArray {
+        val n1 = synthesizeMarimbaNote(392.0, 0.16, 0.52)
+        val n2 = synthesizeMarimbaNote(329.63, 0.16, 0.48)
+        val n3 = synthesizeMarimbaNote(261.63, 0.24, 0.46)
+        return mixWithOffset(mixWithOffset(n1, n2, offsetMs = 110), n3, offsetMs = 220)
+    }
+
+    private fun synthesizeMarimbaNote(freq: Double, durationSec: Double, gain: Double): ShortArray {
         val count = (SAMPLE_RATE * durationSec).toInt()
-        val out = ShortArray(count)
+        val out = FloatArray(count)
         for (i in 0 until count) {
             val t = i.toDouble() / SAMPLE_RATE
-            val env = exp(-t * 14.0)
-            var sum = 0.0
-            for (f in freqs) sum += sin(2.0 * PI * f * t)
-            sum /= freqs.size.coerceAtLeast(1)
-            out[i] = ((sum * env * gain).coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort()
+            val attack = (t / 0.0045).coerceIn(0.0, 1.0)
+            val env = attack * exp(-t * 14.5)
+            val overEnv = attack * exp(-t * 36.0)
+            val w = sin(2.0 * PI * freq * t) * 0.84 + sin(2.0 * PI * (freq * 2.0) * t) * 0.16 * overEnv / env.coerceAtLeast(0.01)
+            out[i] = (w * env * gain).toFloat()
         }
-        return out
+        return toSmoothPcm(out)
     }
 
-    private fun synthesizeArpeggio(freqs: List<Double>, noteSec: Double, gapMs: Int, gain: Double): ShortArray {
-        var acc = ShortArray(0)
-        freqs.forEachIndexed { idx, f ->
-            val count = (SAMPLE_RATE * noteSec).toInt()
-            val note = ShortArray(count)
-            for (i in 0 until count) {
-                val t = i.toDouble() / SAMPLE_RATE
-                val attack = (t / 0.006).coerceIn(0.0, 1.0)
-                val env = attack * exp(-t * 16.0)
-                val wave = sin(2.0 * PI * f * t) * 0.72 + sin(2.0 * PI * (f * 2.0) * t) * 0.28
-                note[i] = ((wave * env * gain).coerceIn(-1.0, 1.0) * Short.MAX_VALUE).toInt().toShort()
-            }
-            acc = if (idx == 0) note else concatWithGap(acc, note, gapMs)
+    private fun toSmoothPcm(src: FloatArray): ShortArray {
+        val out = ShortArray(src.size)
+        val fadeIn = (SAMPLE_RATE * 0.0012).toInt().coerceAtLeast(1)
+        val fadeOut = (SAMPLE_RATE * 0.0045).toInt().coerceAtLeast(1)
+        for (i in src.indices) {
+            var env = 1.0f
+            if (i < fadeIn) env = i.toFloat() / fadeIn
+            val rem = src.size - 1 - i
+            if (rem < fadeOut) env = minOf(env, rem.toFloat() / fadeOut)
+            val v = (src[i] * env).coerceIn(-0.98f, 0.98f)
+            out[i] = (v * Short.MAX_VALUE).toInt().toShort()
         }
-        return acc
+        return out
     }
 
     private fun concatWithGap(a: ShortArray, b: ShortArray, gapMs: Int): ShortArray {
@@ -213,6 +261,18 @@ object ChessSoundPlayer {
         val out = ShortArray(a.size + gapSamples + b.size)
         System.arraycopy(a, 0, out, 0, a.size)
         System.arraycopy(b, 0, out, a.size + gapSamples, b.size)
+        return out
+    }
+
+    private fun mixWithOffset(a: ShortArray, b: ShortArray, offsetMs: Int): ShortArray {
+        val offset = (SAMPLE_RATE * offsetMs) / 1000
+        val total = maxOf(a.size, offset + b.size)
+        val out = ShortArray(total)
+        for (i in 0 until total) {
+            val s1 = if (i < a.size) a[i].toInt() else 0
+            val s2 = if (i >= offset && i - offset < b.size) b[i - offset].toInt() else 0
+            out[i] = (s1 + s2).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
         return out
     }
 

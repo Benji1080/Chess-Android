@@ -1,6 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -29,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,8 +47,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.chess.ChessGame
+import com.example.chess.ChessPiece
 import com.example.chess.ChessThemes
 import com.example.chess.START_FEN
 import com.example.chess.computeMaterialDiff
@@ -67,6 +76,8 @@ import com.example.model.PieceType
 import com.example.ui.i18n.CLASSIFICATION_META
 import com.example.ui.theme.ChessColors
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -78,9 +89,142 @@ data class BoardArrow(
     val color: Color = Color(0xCC81B64C)
 )
 
+private data class FlyingPiece(
+    val piece: ChessPiece,
+    val fromIdx: Int,
+    val toIdx: Int
+)
+
+private data class FadingCapture(
+    val piece: ChessPiece,
+    val sqIdx: Int
+)
+
+private data class BoardTransitionAnim(
+    val flyers: List<FlyingPiece>,
+    val capture: FadingCapture?,
+    val landingSqIdx: Int
+)
+
+private val MoveEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+private fun snapshotBoard(game: ChessGame): Array<ChessPiece?> =
+    Array(64) { idx -> game.pieceAt(idx) }
+
+private fun detectTransition(
+    prev: Array<ChessPiece?>,
+    curr: Array<ChessPiece?>,
+    hintFrom: String?,
+    hintTo: String?
+): BoardTransitionAnim? {
+    val disappeared = mutableListOf<Pair<Int, ChessPiece>>()
+    val appeared = mutableListOf<Pair<Int, ChessPiece>>()
+    val replaced = mutableListOf<Triple<Int, ChessPiece, ChessPiece>>() // idx, old, new
+
+    var changedCount = 0
+    for (i in 0 until 64) {
+        val a = prev[i]
+        val b = curr[i]
+        if (a != b) {
+            changedCount++
+            when {
+                a != null && b == null -> disappeared.add(i to a)
+                a == null && b != null -> appeared.add(i to b)
+                a != null && b != null -> replaced.add(Triple(i, a, b))
+            }
+        }
+    }
+
+    // Skip animation on initial loads or full game/puzzle jumps
+    if (changedCount == 0 || changedCount > 4) return null
+
+    // Helper: board coordinates (0..7)
+    fun fileOfIdx(idx: Int) = idx % 8
+    fun rankOfIdx(idx: Int) = 7 - (idx / 8)
+
+    val hfIdx = hintFrom?.let { squareToIndex(it) }?.takeIf { it >= 0 }
+    val htIdx = hintTo?.let { squareToIndex(it) }?.takeIf { it >= 0 }
+
+    val flyers = mutableListOf<FlyingPiece>()
+    var capture: FadingCapture? = null
+    val usedFrom = mutableSetOf<Int>()
+    val usedTo = mutableSetOf<Int>()
+
+    // 1) Handle castling: 2 disappeared, 2 appeared, one king moves 2 files
+    if (disappeared.size == 2 && appeared.size == 2 && replaced.isEmpty()) {
+        val dMap = disappeared.toMap()
+        val aMap = appeared.toMap()
+        for ((fIdx, p) in dMap) {
+            if (p.type == PieceType.KING) {
+                val dest = aMap.entries.firstOrNull { (tIdx, tp) ->
+                    tp.color == p.color && tp.type == PieceType.KING && abs(fileOfIdx(tIdx) - fileOfIdx(fIdx)) == 2
+                }
+                if (dest != null) {
+                    flyers.add(FlyingPiece(dest.value, fIdx, dest.key))
+                    usedFrom.add(fIdx)
+                    usedTo.add(dest.key)
+                    val rookFrom = disappeared.firstOrNull { it.first !in usedFrom }
+                    val rookTo = appeared.firstOrNull { it.first !in usedTo }
+                    if (rookFrom != null && rookTo != null) {
+                        flyers.add(FlyingPiece(rookTo.second, rookFrom.first, rookTo.first))
+                        return BoardTransitionAnim(flyers, null, dest.key)
+                    }
+                }
+            }
+        }
+    }
+
+    // 2) Try explicit hintFrom -> hintTo first
+    if (hfIdx != null && htIdx != null && prev[hfIdx] != null && curr[htIdx] != null) {
+        val movingBefore = prev[hfIdx]!!
+        val movingAfter = curr[htIdx]!!
+        if (movingBefore.color == movingAfter.color) {
+            flyers.add(FlyingPiece(movingAfter, hfIdx, htIdx))
+            usedFrom.add(hfIdx)
+            usedTo.add(htIdx)
+            val victim = prev[htIdx]
+            if (victim != null && victim.color != movingAfter.color) {
+                capture = FadingCapture(victim, htIdx)
+            } else if (movingBefore.type == PieceType.PAWN && abs(fileOfIdx(hfIdx) - fileOfIdx(htIdx)) == 1) {
+                // En passant capture
+                val ep = disappeared.firstOrNull { (idx, p) -> idx != hfIdx && p.type == PieceType.PAWN && p.color != movingAfter.color }
+                if (ep != null) capture = FadingCapture(ep.second, ep.first)
+            }
+            return BoardTransitionAnim(flyers, capture, htIdx)
+        }
+    }
+
+    // 3) Fallback: pure board diff (handles single moves, captures, en passant, promotions)
+    if (replaced.size == 1 && disappeared.isNotEmpty()) {
+        val (toIdx, victim, newPiece) = replaced.first()
+        val src = disappeared.firstOrNull { (_, p) -> p.color == newPiece.color && (p.type == newPiece.type || p.type == PieceType.PAWN) }
+            ?: disappeared.firstOrNull { (_, p) -> p.color == newPiece.color }
+        if (src != null) {
+            flyers.add(FlyingPiece(newPiece, src.first, toIdx))
+            capture = FadingCapture(victim, toIdx)
+            return BoardTransitionAnim(flyers, capture, toIdx)
+        }
+    }
+
+    if (appeared.size == 1 && disappeared.isNotEmpty()) {
+        val (toIdx, newPiece) = appeared.first()
+        val src = disappeared.firstOrNull { (_, p) -> p.color == newPiece.color && (p.type == newPiece.type || p.type == PieceType.PAWN) }
+            ?: disappeared.firstOrNull { (_, p) -> p.color == newPiece.color }
+        if (src != null) {
+            flyers.add(FlyingPiece(newPiece, src.first, toIdx))
+            val ep = disappeared.firstOrNull { (idx, p) -> idx != src.first && p.color != newPiece.color }
+            if (ep != null) capture = FadingCapture(ep.second, ep.first)
+            return BoardTransitionAnim(flyers, capture, toIdx)
+        }
+    }
+
+    return null
+}
+
 /**
- * Interactive, accessible, strictly-LTR Jetpack Compose chessboard powered by ChessGame
- * and bundled real piece PNGs + board WEBP textures.
+ * Interactive, accessible, strictly-LTR Jetpack Compose chessboard powered by ChessGame,
+ * bundled real piece PNGs + board WEBP textures, and smooth GPU-accelerated piece animations
+ * (glide easing, arc lift, dynamic drop shadow, capture dissolve, landing ripple, castle slide).
  */
 @Composable
 fun ChessBoardView(
@@ -101,11 +245,50 @@ fun ChessBoardView(
     onMove: (from: String, to: String, promotion: PieceType?) -> Unit = { _, _, _ -> }
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val game = remember(fen) { runCatching { ChessGame(fen) }.getOrElse { ChessGame(START_FEN) } }
+    val currBoard = remember(fen) { snapshotBoard(game) }
     val boardTheme = remember(boardThemeId) { ChessThemes.getBoardTheme(boardThemeId) }
     val pieceSet = remember(pieceSetId) { ChessThemes.getPieceSet(pieceSetId) }
     val kingInCheckSq = remember(fen) {
         if (game.inCheck(game.turn)) indexToSquare(game.findKing(game.turn)) else null
+    }
+
+    // Track previous board state to drive silky piece glide animations
+    var prevBoard by remember { mutableStateOf<Array<ChessPiece?>?>(null) }
+    var prevFen by remember { mutableStateOf<String?>(null) }
+    var activeAnim by remember { mutableStateOf<BoardTransitionAnim?>(null) }
+    val animProgress = remember { Animatable(1f) }
+
+    LaunchedEffect(fen) {
+        val oldBoard = prevBoard
+        val oldFen = prevFen
+        if (oldBoard != null && oldFen != fen) {
+            val detected = detectTransition(oldBoard, currBoard, lastMoveFrom, lastMoveTo)
+            if (detected != null) {
+                activeAnim = detected
+                animProgress.snapTo(0f)
+                val dur = when {
+                    detected.capture != null -> 275
+                    detected.flyers.size > 1 -> 285
+                    else -> 240
+                }
+                animProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = dur, easing = MoveEasing)
+                )
+                activeAnim = null
+            } else {
+                activeAnim = null
+                animProgress.snapTo(1f)
+            }
+        }
+        prevBoard = currBoard
+        prevFen = fen
+    }
+
+    val hiddenDestSquares = remember(activeAnim) {
+        activeAnim?.flyers?.map { it.toIdx }?.toSet() ?: emptySet()
     }
 
     var selectedSq by remember(fen) { mutableStateOf<String?>(null) }
@@ -147,14 +330,23 @@ fun ChessBoardView(
             modifier = modifier
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, ChessColors.LineStrong, RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .border(1.dp, ChessColors.LineStrong, RoundedCornerShape(10.dp))
                 .testTag("chess_board")
         ) {
             val boardSizeDp = maxWidth
             val sqSize = boardSizeDp / 8f
+            val sqSizePx = with(density) { sqSize.toPx() }
 
-            // Background board texture (authentic WEBP) with fallback grid
+            fun visualCenterOfIdx(idx: Int): Pair<Float, Float> {
+                val file = idx % 8
+                val rank = 7 - (idx / 8)
+                val visCol = if (flipped) 7 - file else file
+                val visRow = if (flipped) rank else 7 - rank
+                return visCol * sqSizePx to visRow * sqSizePx
+            }
+
+            // 1. Background board texture (authentic WEBP) with fallback grid
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     for (r in 0..7) {
@@ -179,7 +371,7 @@ fun ChessBoardView(
                 )
             }
 
-            // Interactive 8x8 grid with highlights, pieces, dots, and coordinates
+            // 2. Interactive 8x8 grid with highlights, static pieces, legal dots, coordinates, badges
             Column(modifier = Modifier.fillMaxSize()) {
                 for (visRow in 0..7) {
                     val rank = if (flipped) visRow else 7 - visRow
@@ -195,7 +387,14 @@ fun ChessBoardView(
                             val isTarget = legalTargets.containsKey(sq)
                             val isBoxed = sq in highlightSquares
                             val isCorner = sq in targetCorners
-                            val piece = game.pieceAt(idx)
+                            val piece = currBoard[idx]
+                            val isHiddenDuringFlight = idx in hiddenDestSquares
+
+                            val selectedScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1.09f else 1f,
+                                animationSpec = spring(dampingRatio = 0.58f, stiffness = Spring.StiffnessMediumLow),
+                                label = "sel_scale_$sq"
+                            )
 
                             Box(
                                 modifier = Modifier
@@ -210,7 +409,7 @@ fun ChessBoardView(
                                             .fillMaxSize()
                                             .background(
                                                 (if (isLight) ChessColors.HighlightLight else ChessColors.HighlightDark)
-                                                    .copy(alpha = if (isSelected) 0.68f else 0.50f)
+                                                    .copy(alpha = if (isSelected) 0.70f else 0.52f)
                                             )
                                     )
                                 }
@@ -240,8 +439,8 @@ fun ChessBoardView(
                                     )
                                 }
 
-                                // Piece PNG
-                                if (piece != null) {
+                                // Static Piece PNG (hidden briefly at destination while flying twin glides in)
+                                if (piece != null && !isHiddenDuringFlight) {
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(pieceSet.pieceAssetPath(piece.color, piece.type))
@@ -252,6 +451,11 @@ fun ChessBoardView(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding((sqSize * 0.04f))
+                                            .graphicsLayer {
+                                                scaleX = selectedScale
+                                                scaleY = selectedScale
+                                                translationY = if (isSelected) -sqSizePx * 0.04f else 0f
+                                            }
                                     )
                                 }
 
@@ -262,7 +466,7 @@ fun ChessBoardView(
                                             modifier = Modifier
                                                 .fillMaxSize()
                                                 .padding(2.dp)
-                                                .border(4.dp, Color(0x48000000), CircleShape)
+                                                .border(4.dp, Color(0x4C000000), CircleShape)
                                         )
                                     } else {
                                         Box(
@@ -270,7 +474,7 @@ fun ChessBoardView(
                                                 .size(sqSize * 0.30f)
                                                 .align(Alignment.Center)
                                                 .clip(CircleShape)
-                                                .background(Color(0x40000000))
+                                                .background(Color(0x44000000))
                                         )
                                     }
                                 }
@@ -304,20 +508,34 @@ fun ChessBoardView(
                                     }
                                 }
 
-                                // Move classification badge on destination square
-                                if (moveBadge != null && sq == lastMoveTo) {
+                                // Move classification badge on destination square (with spring pop-in)
+                                if (moveBadge != null && sq == lastMoveTo && !isHiddenDuringFlight) {
                                     val meta = CLASSIFICATION_META[moveBadge]
                                     if (meta != null) {
+                                        val badgeScale = remember(lastMoveTo, moveBadge) { Animatable(0.35f) }
+                                        LaunchedEffect(lastMoveTo, moveBadge) {
+                                            badgeScale.animateTo(
+                                                targetValue = 1f,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.45f,
+                                                    stiffness = Spring.StiffnessMedium
+                                                )
+                                            )
+                                        }
                                         Box(
                                             contentAlignment = Alignment.Center,
                                             modifier = Modifier
                                                 .align(Alignment.TopEnd)
                                                 .offset(x = (-1).dp, y = 1.dp)
                                                 .size((sqSize * 0.40f).coerceAtLeast(16.dp))
+                                                .graphicsLayer {
+                                                    scaleX = badgeScale.value
+                                                    scaleY = badgeScale.value
+                                                }
                                                 .shadow(2.dp, CircleShape)
                                                 .clip(CircleShape)
                                                 .background(meta.color)
-                                                .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                                                .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape)
                                         ) {
                                             Text(
                                                 text = meta.symbol,
@@ -335,7 +553,111 @@ fun ChessBoardView(
                 }
             }
 
-            // Arrows overlay
+            // 3. Smooth GPU-accelerated animation layer (fading capture + ripple + flying pieces with lift & shadow)
+            val anim = activeAnim
+            if (anim != null) {
+                val p = animProgress.value.coerceIn(0f, 1f)
+                val lift = sin(p * PI).toFloat() // 0 -> 1 -> 0 smooth arc
+
+                // Subtle expanding landing & capture ripple rings
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val landCenter = visualCenterOfIdx(anim.landingSqIdx).let {
+                        Offset(it.first + sqSizePx * 0.5f, it.second + sqSizePx * 0.5f)
+                    }
+                    if (p > 0.55f) {
+                        val rp = ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                        val radius = sqSizePx * (0.28f + rp * 0.34f)
+                        drawCircle(
+                            color = (if (anim.capture != null) ChessColors.Gold else ChessColors.ChessGreen)
+                                .copy(alpha = (1f - rp) * 0.55f),
+                            radius = radius,
+                            center = landCenter,
+                            style = Stroke(width = sqSizePx * 0.06f * (1f - rp * 0.5f))
+                        )
+                    }
+                    anim.capture?.let { cap ->
+                        val capCenter = visualCenterOfIdx(cap.sqIdx).let {
+                            Offset(it.first + sqSizePx * 0.5f, it.second + sqSizePx * 0.5f)
+                        }
+                        val cp = (p / 0.72f).coerceIn(0f, 1f)
+                        drawCircle(
+                            color = Color.White.copy(alpha = (1f - cp) * 0.40f),
+                            radius = sqSizePx * (0.22f + cp * 0.36f),
+                            center = capCenter,
+                            style = Stroke(width = sqSizePx * 0.05f)
+                        )
+                    }
+
+                    // Dynamic soft shadow under every flying piece
+                    for (flyer in anim.flyers) {
+                        val (fx, fy) = visualCenterOfIdx(flyer.fromIdx)
+                        val (tx, ty) = visualCenterOfIdx(flyer.toIdx)
+                        val cx = fx + (tx - fx) * p + sqSizePx * 0.5f
+                        val cy = fy + (ty - fy) * p + sqSizePx * 0.56f
+                        drawCircle(
+                            color = Color.Black.copy(alpha = 0.24f * lift),
+                            radius = sqSizePx * (0.30f + 0.09f * lift),
+                            center = Offset(cx, cy + sqSizePx * 0.06f * lift)
+                        )
+                    }
+                }
+
+                // Captured piece dissolves smoothly underneath attacking piece
+                anim.capture?.let { cap ->
+                    val (cx, cy) = visualCenterOfIdx(cap.sqIdx)
+                    val fade = (1f - p * 1.45f).coerceIn(0f, 1f)
+                    if (fade > 0.01f) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(pieceSet.pieceAssetPath(cap.piece.color, cap.piece.type))
+                                .crossfade(false)
+                                .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .size(sqSize)
+                                .graphicsLayer {
+                                    translationX = cx
+                                    translationY = cy
+                                    alpha = fade
+                                    val s = 0.58f + fade * 0.42f
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .padding((sqSize * 0.04f))
+                        )
+                    }
+                }
+
+                // Gliding pieces with tactile arc lift & scale
+                for (flyer in anim.flyers) {
+                    val (fx, fy) = visualCenterOfIdx(flyer.fromIdx)
+                    val (tx, ty) = visualCenterOfIdx(flyer.toIdx)
+                    val x = fx + (tx - fx) * p
+                    val y = fy + (ty - fy) * p - sqSizePx * 0.14f * lift
+                    val pieceScale = 1f + 0.18f * lift
+
+                    AsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(pieceSet.pieceAssetPath(flyer.piece.color, flyer.piece.type))
+                            .crossfade(false)
+                            .build(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(sqSize)
+                            .graphicsLayer {
+                                translationX = x
+                                translationY = y
+                                scaleX = pieceScale
+                                scaleY = pieceScale
+                            }
+                            .padding((sqSize * 0.04f))
+                    )
+                }
+            }
+
+            // 4. Arrows overlay
             if (arrows.isNotEmpty()) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cell = size.width / 8f
@@ -537,7 +859,6 @@ fun EvaluationGraph(
                     val w = size.width
                     val h = size.height
                     val midY = h / 2f
-                    // Zero line
                     drawLine(Color(0x33FFFFFF), Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
 
                     val norm = scores.map { s ->
@@ -570,7 +891,7 @@ fun EvaluationGraph(
                     drawPath(
                         linePath,
                         Color(0xFFEBE9E4),
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.5f)
+                        style = Stroke(width = 2.5f)
                     )
 
                     if (currentPly in norm.indices) {
@@ -580,7 +901,6 @@ fun EvaluationGraph(
                         drawCircle(ChessColors.ChessGreen, radius = 5f, center = Offset(cx, cy))
                     }
                 }
-                // Invisible touch scrub strip across graph
                 Row(modifier = Modifier.fillMaxSize()) {
                     scores.indices.forEach { idx ->
                         Box(

@@ -12,8 +12,12 @@ import com.example.data.ChessComError
 import com.example.data.ChessComProfile
 import com.example.data.ChessEvoDatabase
 import com.example.data.ChessEvoRepository
+import com.example.engine.ContinuationForecast
+import com.example.engine.ContinuationPredictor
 import com.example.engine.EvolutionPuzzleEngine
 import com.example.engine.LocalChessEngine
+import com.example.engine.MoveCheckVerdict
+import com.example.engine.PredictedMoveStep
 import com.example.engine.StockfishDownloadState
 import com.example.engine.StockfishManager
 import com.example.engine.StockfishVariant
@@ -368,6 +372,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         return newPuzzles.size
     }
+
+    suspend fun predictPuzzleReply(fen: String): PredictedMoveStep? =
+        ContinuationPredictor.predictBestReply(getApplication(), _prefs.value.engineMode, fen)
+
+    suspend fun evaluatePuzzleCandidate(
+        fen: String,
+        playedUci: String,
+        curatedBestUci: String? = null
+    ): MoveCheckVerdict =
+        ContinuationPredictor.evaluateCandidateMove(
+            context = getApplication(),
+            engineMode = _prefs.value.engineMode,
+            fen = fen,
+            playedUci = playedUci,
+            curatedBestUci = curatedBestUci
+        )
+
+    suspend fun predictFiveMoveContinuation(startFen: String, maxFullMoves: Int = 5): ContinuationForecast =
+        ContinuationPredictor.predictContinuation(
+            context = getApplication(),
+            engineMode = _prefs.value.engineMode,
+            startFen = startFen,
+            maxFullMoves = maxFullMoves
+        )
 
     fun recordPuzzleAttempt(
         puzzle: PersonalPuzzle,

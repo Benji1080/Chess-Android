@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.audio.ChessSoundPlayer
 import com.example.chess.ChessGame
+import com.example.engine.ContinuationForecast
 import com.example.learning.CompiledOpeningPuzzle
 import com.example.learning.OpeningPuzzleProgress
 import com.example.learning.OpeningPuzzlesData
@@ -64,6 +65,7 @@ import com.example.model.UserPreferences
 import com.example.ui.components.BoardArrow
 import com.example.ui.components.ChessBoardView
 import com.example.ui.components.ChessPrimaryButton
+import com.example.ui.components.ContinuationForecastCard
 import com.example.ui.i18n.tr
 import com.example.ui.theme.ChessColors
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -75,6 +77,7 @@ fun OpeningPuzzlesScreen(
     language: Language,
     prefs: UserPreferences,
     progress: OpeningPuzzleProgress,
+    onPredictContinuation: suspend (fen: String) -> ContinuationForecast,
     onUpdateProgress: (OpeningPuzzleProgress) -> Unit
 ) {
     val context = LocalContext.current
@@ -84,6 +87,7 @@ fun OpeningPuzzlesScreen(
         mutableStateOf(OpeningPuzzlesData.selectNext(pool, progress))
     }
     var stepIdx by remember { mutableIntStateOf(0) }
+    var correctUserMoves by remember { mutableIntStateOf(0) }
     var boardFen by remember { mutableStateOf(currentPuzzle?.fen ?: "") }
     var lastFrom by remember { mutableStateOf<String?>(currentPuzzle?.lastSetupFrom) }
     var lastTo by remember { mutableStateOf<String?>(currentPuzzle?.lastSetupTo) }
@@ -94,9 +98,19 @@ fun OpeningPuzzlesScreen(
     var status by remember { mutableStateOf("playing") } // playing | wrong | solved
     var lastDelta by remember { mutableStateOf<Int?>(null) }
 
+    // 5-move continuation forecast (triggered automatically after user guesses Move 1 & Move 2!)
+    var forecastLoading by remember { mutableStateOf(false) }
+    var forecast by remember { mutableStateOf<ContinuationForecast?>(null) }
+    var forecastPly by remember { mutableIntStateOf(0) }
+    var forecastAutoPlay by remember { mutableStateOf(false) }
+    var baseAfterForecastFrom by remember { mutableStateOf<String?>(null) }
+    var baseAfterForecastTo by remember { mutableStateOf<String?>(null) }
+    var forecastTriggeredForPuzzle by remember { mutableStateOf(false) }
+
     fun loadPuzzle(p: CompiledOpeningPuzzle?) {
         currentPuzzle = p
         stepIdx = 0
+        correctUserMoves = 0
         boardFen = p?.fen ?: ""
         lastFrom = p?.lastSetupFrom
         lastTo = p?.lastSetupTo
@@ -106,6 +120,65 @@ fun OpeningPuzzlesScreen(
         waitingOpponent = false
         status = "playing"
         lastDelta = null
+        forecastLoading = false
+        forecast = null
+        forecastPly = 0
+        forecastAutoPlay = false
+        baseAfterForecastFrom = null
+        baseAfterForecastTo = null
+        forecastTriggeredForPuzzle = false
+    }
+
+    fun triggerForecast(fen: String, fromSq: String?, toSq: String?) {
+        if (forecastTriggeredForPuzzle) return
+        forecastTriggeredForPuzzle = true
+        baseAfterForecastFrom = fromSq
+        baseAfterForecastTo = toSq
+        forecastLoading = true
+        forecast = null
+        forecastPly = 0
+        forecastAutoPlay = false
+        scope.launch {
+            val res = onPredictContinuation(fen)
+            forecast = res
+            forecastLoading = false
+        }
+    }
+
+    fun jumpForecastPly(target: Int) {
+        val fc = forecast ?: return
+        val clamped = target.coerceIn(0, fc.steps.size)
+        if (clamped == forecastPly) return
+        forecastPly = clamped
+        if (clamped == 0) {
+            boardFen = fc.baseFen
+            lastFrom = baseAfterForecastFrom
+            lastTo = baseAfterForecastTo
+            ChessSoundPlayer.playMove(context)
+        } else {
+            val st = fc.steps[clamped - 1]
+            boardFen = st.fenAfter
+            lastFrom = st.from
+            lastTo = st.to
+            ChessSoundPlayer.playMove(
+                context,
+                isCapture = st.isCapture,
+                isCheck = st.isCheck,
+                isCastle = st.isCastle,
+                isPromotion = st.isPromotion
+            )
+        }
+    }
+
+    LaunchedEffect(forecastAutoPlay, forecastPly, forecast) {
+        val fc = forecast ?: return@LaunchedEffect
+        if (!forecastAutoPlay) return@LaunchedEffect
+        if (forecastPly >= fc.steps.size) {
+            forecastAutoPlay = false
+            return@LaunchedEffect
+        }
+        delay(720L)
+        jumpForecastPly(forecastPly + 1)
     }
 
     LaunchedEffect(currentPuzzle?.id) {
@@ -273,10 +346,34 @@ fun OpeningPuzzlesScreen(
                                 "${p.eco} · ${tr(language, p.tagFa, p.tagEn)}",
                                 color = ChessColors.Gold,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f)
                             )
+                            Surface(
+                                color = if (correctUserMoves >= 2 || status == "solved")
+                                    ChessColors.ChessGreen.copy(alpha = 0.18f)
+                                else ChessColors.Blue.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    when {
+                                        correctUserMoves >= 2 || status == "solved" ->
+                                            tr(language, "پیش‌بینی ۵ حرکت فعال", "5-Move Forecast")
+                                        correctUserMoves == 1 ->
+                                            tr(language, "حرکت ۲ از ۲", "Move 2 / 2")
+                                        else ->
+                                            tr(language, "حرکت ۱ از ۲", "Move 1 / 2")
+                                    },
+                                    color = if (correctUserMoves >= 2 || status == "solved")
+                                        ChessColors.ChessGreen else ChessColors.Blue,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = (if (p.sideToMove == PieceColor.WHITE) tr(language, "سفید", "White") else tr(language, "سیاه", "Black")) + " · ${p.rating}",
+                                text = "${p.rating}",
                                 fontFamily = JetBrainsMonoFamily,
                                 color = ChessColors.IvoryMuted,
                                 fontSize = 12.sp
@@ -296,7 +393,7 @@ fun OpeningPuzzlesScreen(
                 ChessBoardView(
                     fen = boardFen,
                     flipped = p.sideToMove == PieceColor.BLACK,
-                    interactive = status == "playing" && !waitingOpponent,
+                    interactive = status == "playing" && !waitingOpponent && forecastPly == 0,
                     allowedColor = p.sideToMove,
                     boardThemeId = prefs.boardTheme,
                     pieceSetId = prefs.pieceSet,
@@ -323,7 +420,9 @@ fun OpeningPuzzlesScreen(
                             lastFrom = expected.from
                             lastTo = expected.to
                             showHintArrow = false
+                            correctUserMoves += 1
                             val nextIdx = stepIdx + 1
+
                             if (nextIdx >= p.steps.size) {
                                 status = "solved"
                                 ChessSoundPlayer.playSuccess(context)
@@ -335,12 +434,15 @@ fun OpeningPuzzlesScreen(
                                 val (nextProg, delta) = OpeningPuzzlesData.applyOutcome(progress, p, outcome)
                                 lastDelta = delta
                                 onUpdateProgress(nextProg)
+                                triggerForecast(expected.fenAfter, expected.from, expected.to)
                             } else {
+                                // Opponent replies, then trigger 5-move forecast synced to resulting board state
+                                val userJustNailedMove2 = correctUserMoves == 2
                                 stepIdx = nextIdx
                                 val oppStep = p.steps[nextIdx]
                                 waitingOpponent = true
                                 scope.launch {
-                                    delay(420L)
+                                    delay(440L)
                                     ChessSoundPlayer.playMove(
                                         context,
                                         isCapture = oppStep.san.contains("x"),
@@ -363,6 +465,9 @@ fun OpeningPuzzlesScreen(
                                         val (nextProg, delta) = OpeningPuzzlesData.applyOutcome(progress, p, outcome)
                                         lastDelta = delta
                                         onUpdateProgress(nextProg)
+                                        triggerForecast(oppStep.fenAfter, oppStep.from, oppStep.to)
+                                    } else if (userJustNailedMove2) {
+                                        triggerForecast(oppStep.fenAfter, oppStep.from, oppStep.to)
                                     }
                                 }
                             }
@@ -460,6 +565,32 @@ fun OpeningPuzzlesScreen(
                         }
                     }
                 }
+            }
+
+            // 5-Move Continuation Forecast Card (unlocked after Move 1 & Move 2!)
+            item {
+                ContinuationForecastCard(
+                    language = language,
+                    loading = forecastLoading,
+                    forecast = forecast,
+                    previewPlyIndex = forecastPly,
+                    autoPlaying = forecastAutoPlay,
+                    onSelectPly = {
+                        forecastAutoPlay = false
+                        jumpForecastPly(it)
+                    },
+                    onToggleAutoPlay = {
+                        val fc = forecast ?: return@ContinuationForecastCard
+                        if (!forecastAutoPlay && forecastPly >= fc.steps.size) {
+                            jumpForecastPly(0)
+                        }
+                        forecastAutoPlay = !forecastAutoPlay
+                    },
+                    onResetToBase = {
+                        forecastAutoPlay = false
+                        jumpForecastPly(0)
+                    }
+                )
             }
 
             item {

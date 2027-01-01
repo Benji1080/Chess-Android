@@ -491,6 +491,13 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
                                                 language = lang,
                                                 prefs = prefs,
                                                 puzzles = puzzles,
+                                                onPredictReply = { fen -> vm.predictPuzzleReply(fen) },
+                                                onEvaluateCandidate = { fen, played, best ->
+                                                    vm.evaluatePuzzleCandidate(fen, played, best)
+                                                },
+                                                onPredictContinuation = { fen ->
+                                                    vm.predictFiveMoveContinuation(fen, maxFullMoves = 5)
+                                                },
                                                 onRecordAttempt = { p, ok, ms, hint, uci ->
                                                     vm.recordPuzzleAttempt(p, ok, ms, hint, uci)
                                                 },
@@ -502,6 +509,9 @@ private fun ChessEvolutionAppShell(vm: MainViewModel) {
                                                 language = lang,
                                                 prefs = prefs,
                                                 progress = openingPuzzleProgress,
+                                                onPredictContinuation = { fen ->
+                                                    vm.predictFiveMoveContinuation(fen, maxFullMoves = 5)
+                                                },
                                                 onUpdateProgress = { vm.updateOpeningPuzzleProgress(it) }
                                             )
                                             NavRoute.TRAINING -> DailyTrainingScreen(
